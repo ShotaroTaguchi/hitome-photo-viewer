@@ -10,14 +10,50 @@ public sealed class FolderRow
     public string? Path { get; init; }
     public int Depth { get; init; }
     public int Count { get; set; }
+    /// <summary>配下のうち表示対象の枚数。</summary>
+    public int Shown { get; set; }
+    /// <summary>全部表示なら true、一部だけなら null。</summary>
+    public bool? Check => Shown == 0 && Count > 0 ? false : Shown == Count ? true : null;
+    public double Dim => Check == false ? 0.45 : 1;
     public bool IsRoot { get; init; }
     public bool Expanded { get; set; }
     public List<FolderRow> Children { get; } = [];
 
-    public Thickness Indent => new(4 + Depth * 14, 0, 0, 0);
+    public Thickness Indent => new(Depth * 16, 0, 0, 0);
     public string CountText => Count.ToString("N0");
     public string Chevron => Expanded ? "\uE70D" : "\uE76C";
     public Visibility ExpanderVisibility => Children.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+}
+
+/// <summary>フォルダごとの表示可否。指定のないフォルダは、いちばん近い上位フォルダの指定に従う。</summary>
+sealed class FolderRules(Dictionary<string, bool> rules)
+{
+    static string Norm(string p) => Path.TrimEndingDirectorySeparator(p);
+    readonly Dictionary<string, bool> _cache = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsVisible(string dir)
+    {
+        dir = Norm(dir);
+        if (_cache.TryGetValue(dir, out var v)) return v;
+        var hit = rules.Keys.FirstOrDefault(k => string.Equals(k, dir, StringComparison.OrdinalIgnoreCase));
+        v = hit != null ? rules[hit] : Path.GetDirectoryName(dir) is not { } up || IsVisible(up);
+        return _cache[dir] = v;
+    }
+
+    /// <summary>配下の個別指定も含めて切り替える。</summary>
+    public void Set(string dir, bool visible)
+    {
+        dir = Norm(dir);
+        Forget(dir);
+        if (IsVisible(dir) != visible) rules[dir] = visible;
+        _cache.Clear();
+    }
+
+    public void Forget(string dir)
+    {
+        foreach (var k in rules.Keys.Where(k => Library.IsUnder(k, dir)).ToArray()) rules.Remove(k);
+        _cache.Clear();
+    }
 }
 
 static class Folders
@@ -28,7 +64,7 @@ static class Folders
     public static readonly Comparer<string> Natural = Comparer<string>.Create(StrCmpLogicalW);
 
     /// <summary>写真を含むフォルダだけのツリー。枚数は配下すべての合計。</summary>
-    public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots)
+    public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots, FolderRules rules)
     {
         var counts = photos.GroupBy(p => p.Dir, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count());
         var result = new List<FolderRow>();
@@ -46,11 +82,18 @@ static class Folders
                 parent.Children.Add(r);
                 return map[dir] = r;
             }
-            foreach (var (dir, n) in counts) if (Library.IsUnder(dir, root)) Get(dir).Count += n;
+            foreach (var (dir, n) in counts) if (Library.IsUnder(dir, root))
+            {
+                var row = Get(dir);
+                row.Count += n;
+                if (rules.IsVisible(dir)) row.Shown += n;
+            }
             int Sum(FolderRow r)
             {
                 r.Children.Sort((a, b) => Natural.Compare(a.Name, b.Name));
-                return r.Count += r.Children.Sum(Sum);
+                r.Count += r.Children.Sum(Sum);
+                r.Shown += r.Children.Sum(c => c.Shown);
+                return r.Count;
             }
             Sum(top);
             result.Add(top);
