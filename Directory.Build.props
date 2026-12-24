@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- 追加ワークロードは使わない。SDKのワークロード情報が壊れた環境でもビルドできるようにする -->
+    <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+  </PropertyGroup>
+</Project>
