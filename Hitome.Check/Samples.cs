@@ -50,8 +50,9 @@ static class Samples
             if (taken is { } t)
             {
                 m.SetQuery("/app1/ifd/exif/{ushort=36867}", t.ToString("yyyy:MM:dd HH:mm:ss"));
-                m.SetQuery("/app1/ifd/{ushort=272}", "Test Camera Z");
-                m.SetQuery("/app1/ifd/exif/{ushort=42036}", "35mm F1.8");
+                m.SetQuery("/app1/ifd/{ushort=271}", "SONY");
+                m.SetQuery("/app1/ifd/{ushort=272}", "ILCE-7M3");
+                m.SetQuery("/app1/ifd/exif/{ushort=42036}", "35mm F1.4 DG DN | Art 021");
                 m.SetQuery("/app1/ifd/exif/{ushort=34855}", (ushort)400);
                 m.SetQuery("/app1/ifd/exif/{ushort=33437}", (10UL << 32) | 28);  // 2.8
                 m.SetQuery("/app1/ifd/exif/{ushort=33434}", (250UL << 32) | 1);  // 1/250
@@ -121,6 +122,17 @@ static class Samples
             b.Render(g);
             Jpeg(new FormatConvertedBitmap(b, PixelFormats.Bgr24, null, 0), path, null, 1, new ColorContext(new Uri(icc)), false);
         }
+    }
+
+    /// <summary>実写に近い、細かい模様で埋まった写真。</summary>
+    public static void MakeNoise(string path, int w, int h)
+    {
+        var r = new Random(5);
+        var b = new FormatConvertedBitmap(Scene(w, h, 12), PixelFormats.Bgr24, null, 0);
+        var px = new byte[w * h * 3];
+        b.CopyPixels(px, w * 3, 0);
+        for (int i = 0; i < px.Length; i++) px[i] = (byte)Math.Clamp(px[i] + r.Next(-28, 28), 0, 255);
+        Jpeg(BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr24, null, px, w * 3), path, null, 1, null, false);
     }
 
     public static void MakeMany(string root, int n)
