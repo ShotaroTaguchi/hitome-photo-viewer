@@ -13,6 +13,18 @@ public sealed class Settings
     public double RowHeight { get; set; } = 200;
     public bool Sidebar { get; set; } = true;
     public bool ShowInfo { get; set; }
+    /// <summary>写真に重ねる撮影情報。</summary>
+    public bool ShowExif { get; set; } = true;
+    /// <summary>一覧の写真にも撮影情報を重ねる。</summary>
+    public bool GridExif { get; set; }
+    /// <summary>正方形のタイルで敷き詰める。</summary>
+    public bool Tile { get; set; }
+    /// <summary>写真を区切る線の太さ。通常の並びとタイルで別々に覚える。</summary>
+    public double Gap { get; set; } = 4;
+    public double TileGap { get; set; } = 2;
+    public ThemeChoice Theme { get; set; } = ThemeChoice.Dark;
+    /// <summary>フォルダの表示可否。書かれていないフォルダは、いちばん近い上位の指定に従う。</summary>
+    public Dictionary<string, bool> FolderRules { get; set; } = [];
     public string? Folder { get; set; }
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;

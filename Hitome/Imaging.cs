@@ -117,10 +117,9 @@ static class Imaging
         return m is { } v ? new MatrixTransform(v) : null;
     }
 
-    /// <summary>情報パネル用の撮影情報。</summary>
-    public static List<(string Label, string Value)> ReadExif(Photo p)
+    /// <summary>撮影情報。無い項目は null。</summary>
+    public static Exif ReadExif(Photo p)
     {
-        var r = new List<(string, string)>();
         try
         {
             using var fs = Open(p.Path);
@@ -129,18 +128,40 @@ static class Imaging
             string? S(string q) => Query(m, q)?.ToString()?.Trim('\0', ' ') is { Length: > 0 } s ? s : null;
             double? D(string q)
             {
-                try { return Query(m, q) is { } o ? Convert.ToDouble(o) : null; } catch { return null; }
+                try { return Query(m, q) is { } o && Convert.ToDouble(o) is > 0 and < 1e9 and var d ? d : null; } catch { return null; }
             }
-            if (S("System.Photo.CameraModel") is { } cam) r.Add(("カメラ", cam));
-            if ((S("System.Photo.LensModel") ?? S("/app1/ifd/exif/{ushort=42036}")) is { } lens) r.Add(("レンズ", lens));
-            var e = new List<string>();
-            if (D("System.Photo.FocalLength") is > 0 and var fl) e.Add($"{fl:0.#}mm");
-            if (D("System.Photo.FNumber") is > 0 and var fn) e.Add($"f/{fn:0.#}");
-            if (D("System.Photo.ExposureTime") is > 0 and var et) e.Add(et < 0.3 ? $"1/{Math.Round(1 / et)}秒" : $"{et:0.#}秒");
-            if (D("System.Photo.ISOSpeed") is > 0 and var iso) e.Add($"ISO {iso:0}");
-            if (e.Count > 0) r.Add(("撮影設定", string.Join("   ", e)));
+            return new(S("System.Photo.CameraManufacturer"), S("System.Photo.CameraModel"),
+                S("System.Photo.LensModel") ?? S("/app1/ifd/exif/{ushort=42036}"),
+                D("System.Photo.FocalLength") is { } fl ? $"{fl:0.#}" : null,
+                D("System.Photo.FNumber") is { } fn ? $"{fn:0.#}" : null,
+                D("System.Photo.ExposureTime") is { } t ? (t < 0.3 ? $"1/{Math.Round(1 / t)}" : $"{t:0.#}") : null,
+                D("System.Photo.ISOSpeed") is { } iso ? $"{iso:0}" : null);
         }
-        catch { }
-        return r;
+        catch { return Exif.None; }
+    }
+}
+
+public sealed record Exif(string? Maker, string? Model, string? Lens, string? Focal, string? FNumber, string? Shutter, string? Iso)
+{
+    public static readonly Exif None = new(null, null, null, null, null, null, null);
+    public bool IsEmpty => Model == null && Lens == null && Values.Count == 0;
+
+    /// <summary>前の記号・数値・後ろの単位。数値だけを大きく見せるために分けて持つ。</summary>
+    public IReadOnlyList<(string Pre, string Value, string Post)> Values => new (string, string?, string)[]
+        { ("", Focal, "mm"), ("f/", FNumber, ""), ("", Shutter, "s"), ("ISO ", Iso, "") }
+        .Where(x => x.Item2 != null).Select(x => (x.Item1, x.Item2!, x.Item3)).ToArray();
+
+    /// <summary>ソニーは型番(ILCE-7M3)ではなく、製品名(α7 III)で表す。</summary>
+    public string? Camera
+    {
+        get
+        {
+            if (Model == null) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(Model, @"^ILCE-(\d+)([A-Z]*?)(?:M(\d)([A-Z]?))?$");
+            if (!m.Success) return Model;
+            string[] roman = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+            var gen = m.Groups[3].Success ? " " + roman[m.Groups[3].Value[0] - '0'] + m.Groups[4].Value : "";
+            return $"Sony α{m.Groups[1].Value}{m.Groups[2].Value}{gen}";
+        }
     }
 }

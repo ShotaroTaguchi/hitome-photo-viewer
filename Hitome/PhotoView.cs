@@ -10,25 +10,49 @@ sealed class PhotoView : FrameworkElement
 {
     readonly Dictionary<string, Task<BitmapSource?>> _cache = [];
     Photo? _photo;
-    BitmapSource? _screen, _full, _thumb;
+    Photo? _next, _prev;
+    BitmapSource? _screen, _full, _pendingFull, _thumb;
     bool _fullLoading, _fit = true, _animating;
     // 倍率は「画像1px あたりの画面px」。中心は画像の相対座標
     double _scale = 1, _toScale = 1;
     Point _center = new(.5, .5), _toCenter = new(.5, .5);
+    double _velocity;
+    TimeSpan _lastFrame;
     Point? _drag;
+    readonly System.Windows.Threading.DispatcherTimer _resized = new() { Interval = TimeSpan.FromMilliseconds(140) };
 
     public ThumbLoader? Loader { get; set; }
     public string? Error { get; private set; }
     public event Action? Changed;
+    /// <summary>写真の位置が動いた(拡大・移動の1コマごと)。</summary>
+    public event Action? Moved;
     public double ZoomPercent => _toScale * 100;
     public bool IsFit => _fit;
+    /// <summary>画面に見えている写真の範囲。</summary>
+    public Rect VisibleRect
+    {
+        get
+        {
+            if (_photo == null || Shown == null) return Rect.Empty;
+            var s = ImageSize;
+            double k = _scale / Dpi, w = s.Width * k, h = s.Height * k;
+            var r = new Rect(ActualWidth / 2 - _center.X * w, ActualHeight / 2 - _center.Y * h, w, h);
+            r.Intersect(new Rect(RenderSize));
+            return r;
+        }
+    }
     internal BitmapSource? Shown => _full ?? _screen ?? _thumb;
+    internal double ImageWidth => ImageSize.Width * _scale;
     internal bool ScreenReady => _screen != null;
     internal bool FullReady => _full != null;
 
     public PhotoView()
     {
         ClipToBounds = true;
+        Focusable = true;
+        FocusVisualStyle = null;
+        // 窓の大きさを変えている最中は読み直さず、落ち着いてから1回だけ読む
+        _resized.Tick += (_, _) => { _resized.Stop(); LoadAll(); };
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
     }
 
@@ -47,24 +71,31 @@ sealed class PhotoView : FrameworkElement
 
     public void Show(Photo p, Photo? next, Photo? prev)
     {
-        _photo = p;
-        _full = _screen = null;
+        (_photo, _next, _prev) = (p, next, prev);
+        _full = _pendingFull = _screen = null;
         Error = null;
-        _thumb = Loader?.Get(p, false);
+        _thumb = Loader?.Get(p, ThumbSize.Normal);
         ResetFit();
         if (Box.W < 8) return;
-        Trim(p, next, prev);
-        Load(p, true);
-        if (next != null) Load(next, false);
-        if (prev != null) Load(prev, false);
+        LoadAll();
         InvalidateVisual();
         Changed?.Invoke();
     }
 
+    void LoadAll()
+    {
+        if (_photo is not { } p || Box.W < 8) return;
+        Trim(p, _next, _prev);
+        Load(p, true);
+        if (_next != null) Load(_next, false);
+        if (_prev != null) Load(_prev, false);
+    }
+
     public void Clear()
     {
-        _photo = null;
-        _full = _screen = _thumb = null;
+        _resized.Stop();
+        _photo = _next = _prev = null;
+        _full = _pendingFull = _screen = _thumb = null;
         _cache.Clear();
         InvalidateVisual();
     }
@@ -94,26 +125,32 @@ sealed class PhotoView : FrameworkElement
         if (!show || _photo?.Path != p.Path) return;
         _screen = b;
         if (b == null) Error = "この写真は表示できません" + (error == null ? "" : "\n" + error);
-        if (_fit) ResetFit();
+        if (_fit && !_animating) ResetFit();
         InvalidateVisual();
         Changed?.Invoke();
     }
 
     async void LoadFull()
     {
-        if (_fullLoading || _full != null || _photo is not { } p || _screen == null) return;
+        if (_fullLoading || _full != null || _pendingFull != null || _photo is not { } p || _screen == null) return;
         if (p.W > 0 && _screen.PixelWidth >= p.W) return; // すでに原寸
         _fullLoading = true;
         BitmapSource? b = null;
         try { b = await Task.Run(() => Imaging.Load(p, 0, 0)); } catch { }
         _fullLoading = false;
-        if (_photo?.Path == p.Path && !_fit) { _full = b; InvalidateVisual(); }
+        if (_photo?.Path == p.Path && !_fit)
+        {
+            // 動いている最中に大きな画像へ差し替えると引っかかるので、止まってから替える
+            if (_animating) _pendingFull = b;
+            else { _full = b; InvalidateVisual(); }
+        }
         else if (!_fit && _photo != null) LoadFull();
     }
 
     void ResetFit()
     {
         _fit = true;
+        _velocity = 0;
         _scale = _toScale = FitScale;
         _center = _toCenter = new(.5, .5);
     }
@@ -121,9 +158,13 @@ sealed class PhotoView : FrameworkElement
     protected override void OnRenderSizeChanged(SizeChangedInfo info)
     {
         base.OnRenderSizeChanged(info);
-        if (_photo is not { } p || Box.W < 8) return;
+        if (_photo == null || Box.W < 8) return;
         if (_fit) ResetFit();
-        Load(p, true);
+        else { Clamp(); if (!_animating) _center = _toCenter; }
+        if (_screen == null) LoadAll();
+        else { _resized.Stop(); _resized.Start(); }
+        Changed?.Invoke();
+        Moved?.Invoke();
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -167,8 +208,8 @@ sealed class PhotoView : FrameworkElement
         _toCenter = new(px - dx / (s.Width * scale), py - dy / (s.Height * scale));
         Clamp();
         _fit = scale <= fit * 1.001;
-        if (!_fit) LoadFull(); else _full = null;
-        if (!_animating) { _animating = true; CompositionTarget.Rendering += Animate; }
+        if (!_fit) LoadFull(); else _full = _pendingFull = null;
+        if (!_animating) { _animating = true; _lastFrame = TimeSpan.Zero; CompositionTarget.Rendering += Animate; }
         Changed?.Invoke();
     }
 
@@ -176,18 +217,36 @@ sealed class PhotoView : FrameworkElement
     public void Fit() => ZoomTo(FitScale);
     public void ToggleActual(Point? at = null) { if (_fit) ZoomTo(FitScale >= 1 ? 2 : 1, at); else Fit(); }
 
+    /// <summary>
+    /// ばねの動き(行き過ぎない強さ)で目標へ寄せる。経過時間で進めるので、画面の更新回数やコマ落ちに左右されない。
+    /// </summary>
     void Animate(object? s, EventArgs e)
     {
-        const double k = 0.3;
-        _scale *= Math.Pow(_toScale / _scale, k);
-        _center += (_toCenter - _center) * k;
-        if (Math.Abs(_scale / _toScale - 1) < 0.002 && (_toCenter - _center).Length < 0.0005)
+        var now = ((RenderingEventArgs)e).RenderingTime;
+        if (now == _lastFrame) return;
+        double dt = _lastFrame == TimeSpan.Zero ? 1 / 120.0 : Math.Min((now - _lastFrame).TotalSeconds, 1 / 30.0);
+        _lastFrame = now;
+
+        const double stiff = 24;
+        double from = _scale, decay = Math.Exp(-stiff * dt);
+        double d = Math.Log(_scale / _toScale), step = (_velocity + stiff * d) * dt;
+        _velocity = (_velocity - stiff * step) * decay;
+        _scale = _toScale * Math.Exp((d + step) * decay);
+
+        // 中心は倍率の逆数に沿って動かす。こうするとカーソルの下の点が途中でもずれない
+        double left = 1 / from - 1 / _toScale;
+        double keep = Math.Abs(from / _toScale - 1) > 0.002 ? Math.Clamp((1 / _scale - 1 / _toScale) / left, -1, 1) : decay;
+        _center = _toCenter + (_center - _toCenter) * keep;
+
+        if (Math.Abs(_scale / _toScale - 1) < 0.001 && (_toCenter - _center).Length < 0.0004)
         {
-            _scale = _toScale; _center = _toCenter;
+            (_scale, _center, _velocity) = (_toScale, _toCenter, 0);
             _animating = false;
             CompositionTarget.Rendering -= Animate;
+            if (_pendingFull != null) (_full, _pendingFull) = (_pendingFull, null);
         }
         InvalidateVisual();
+        Moved?.Invoke();
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -198,6 +257,7 @@ sealed class PhotoView : FrameworkElement
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
+        Focus();
         var p = e.GetPosition(this);
         if (e.ClickCount == 2) { ToggleActual(p); return; }
         if (!_fit) { _drag = p; CaptureMouse(); Cursor = Cursors.SizeAll; }
@@ -214,6 +274,7 @@ sealed class PhotoView : FrameworkElement
         if (!_animating) _center = _toCenter;
         _drag = p;
         InvalidateVisual();
+        Moved?.Invoke();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) => ReleaseMouseCapture();
