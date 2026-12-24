@@ -1,0 +1,119 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+
+namespace Hitome;
+
+/// <summary>サイドバーの1行。Path が null なら「すべての写真」。</summary>
+public sealed class FolderRow
+{
+    public required string Name { get; init; }
+    public string? Path { get; init; }
+    public int Depth { get; init; }
+    public int Count { get; set; }
+    public bool IsRoot { get; init; }
+    public bool Expanded { get; set; }
+    public List<FolderRow> Children { get; } = [];
+
+    public Thickness Indent => new(4 + Depth * 14, 0, 0, 0);
+    public string CountText => Count.ToString("N0");
+    public string Chevron => Expanded ? "\uE70D" : "\uE76C";
+    public Visibility ExpanderVisibility => Children.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+}
+
+static class Folders
+{
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    static extern int StrCmpLogicalW(string a, string b);
+    /// <summary>エクスプローラーと同じ、数字を数として比べる並び順。</summary>
+    public static readonly Comparer<string> Natural = Comparer<string>.Create(StrCmpLogicalW);
+
+    /// <summary>写真を含むフォルダだけのツリー。枚数は配下すべての合計。</summary>
+    public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots)
+    {
+        var counts = photos.GroupBy(p => p.Dir, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count());
+        var result = new List<FolderRow>();
+        foreach (var root in roots)
+        {
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+            var top = new FolderRow { Name = name.Length > 0 ? name : root, Path = root, IsRoot = true };
+            var map = new Dictionary<string, FolderRow>(StringComparer.OrdinalIgnoreCase) { [Path.TrimEndingDirectorySeparator(root)] = top };
+            FolderRow Get(string dir)
+            {
+                dir = Path.TrimEndingDirectorySeparator(dir);
+                if (map.TryGetValue(dir, out var r)) return r;
+                var parent = Get(Path.GetDirectoryName(dir)!);
+                r = new FolderRow { Name = Path.GetFileName(dir), Path = dir, Depth = parent.Depth + 1 };
+                parent.Children.Add(r);
+                return map[dir] = r;
+            }
+            foreach (var (dir, n) in counts) if (Library.IsUnder(dir, root)) Get(dir).Count += n;
+            int Sum(FolderRow r)
+            {
+                r.Children.Sort((a, b) => Natural.Compare(a.Name, b.Name));
+                return r.Count += r.Children.Sum(Sum);
+            }
+            Sum(top);
+            result.Add(top);
+        }
+        return result;
+    }
+
+    /// <summary>並べ替えとグループ分け。</summary>
+    public static (List<Photo> Items, List<PhotoGroup> Groups) Arrange(IEnumerable<Photo> photos, SortMode sort, GroupMode group, IReadOnlyList<string> roots)
+    {
+        var list = photos.ToList();
+        var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (group == GroupMode.Folder)
+            foreach (var d in list.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase).Order(Natural)) rank[d] = rank.Count;
+
+        int KeyOf(Photo p) => group switch
+        {
+            GroupMode.Month => p.Date.Year * 100 + p.Date.Month,
+            GroupMode.Day => (p.Date.Year * 100 + p.Date.Month) * 100 + p.Date.Day,
+            GroupMode.Folder => rank[p.Dir],
+            _ => 0,
+        };
+        int dir = group == GroupMode.Folder || sort == SortMode.Oldest ? 1 : -1;
+        var keyed = list.Select(p => (Key: KeyOf(p) * dir, Photo: p)).ToArray();
+        Array.Sort(keyed, (a, b) =>
+        {
+            int c = a.Key.CompareTo(b.Key);
+            if (c == 0) c = sort switch
+            {
+                SortMode.Newest => b.Photo.Taken.CompareTo(a.Photo.Taken),
+                SortMode.Oldest => a.Photo.Taken.CompareTo(b.Photo.Taken),
+                _ => Natural.Compare(a.Photo.Name, b.Photo.Name),
+            };
+            if (c == 0) c = Natural.Compare(a.Photo.Name, b.Photo.Name);
+            return c != 0 ? c : string.CompareOrdinal(a.Photo.Path, b.Photo.Path);
+        });
+
+        var groups = new List<PhotoGroup>();
+        for (int i = 0; i < keyed.Length;)
+        {
+            int j = i;
+            while (j < keyed.Length && keyed[j].Key == keyed[i].Key) j++;
+            groups.Add(new(Title(keyed[i].Photo, group, roots), i, j - i));
+            i = j;
+        }
+        return (keyed.Select(k => k.Photo).ToList(), groups);
+    }
+
+    public static string Title(Photo p, GroupMode g, IReadOnlyList<string> roots) => g switch
+    {
+        GroupMode.Month => $"{p.Date:yyyy年M月}",
+        GroupMode.Day => p.Date.ToString("yyyy年M月d日 (ddd)", System.Globalization.CultureInfo.GetCultureInfo("ja-JP")),
+        GroupMode.Folder => Relative(p.Dir, roots),
+        _ => "",
+    };
+
+    /// <summary>登録フォルダからの相対位置を「2024 › 京都 › 現像」の形で返す。</summary>
+    public static string Relative(string dir, IReadOnlyList<string> roots)
+    {
+        var root = roots.Where(r => Library.IsUnder(dir, r)).MaxBy(r => r.Length);
+        if (root == null) return dir;
+        var rel = Path.GetRelativePath(root, dir);
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+        return rel == "." ? (name.Length > 0 ? name : root) : rel.Replace("\\", " › ");
+    }
+}

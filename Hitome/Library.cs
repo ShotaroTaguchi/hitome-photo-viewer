@@ -1,0 +1,258 @@
+using System.Collections.Concurrent;
+using System.IO.Enumeration;
+
+namespace Hitome;
+
+/// <summary>登録フォルダを再帰的に走査し、索引を保持する。写真ファイルには一切書き込まない。</summary>
+sealed class Library : IDisposable
+{
+    const int Magic = 0x48544D31;
+    static string IndexPath => Path.Combine(Settings.DataDir, "index.bin");
+
+    readonly ThumbStore _store;
+    readonly ConcurrentDictionary<string, Photo> _known = new(StringComparer.OrdinalIgnoreCase);
+    readonly AutoResetEvent _wake = new(false);
+    readonly object _lock = new();
+    readonly List<FileSystemWatcher> _watchers = [];
+    readonly Timer _debounce;
+    string[] _roots = [];
+    CancellationTokenSource? _cts;
+    volatile bool _disposed;
+
+    /// <summary>写真一覧が変わった(バックグラウンドスレッドから呼ばれる)。</summary>
+    public event Action<Photo[]>? Changed;
+    /// <summary>進捗表示。null で完了。</summary>
+    public event Action<string?>? Status;
+
+    public Library(ThumbStore store)
+    {
+        _store = store;
+        _debounce = new Timer(_ => Rescan());
+    }
+
+    public void Start(IEnumerable<string> roots)
+    {
+        LoadIndex();
+        new Thread(Loop) { IsBackground = true, Name = "Library", Priority = ThreadPriority.BelowNormal }.Start();
+        SetRoots(roots, publishKnown: true);
+    }
+
+    public void SetRoots(IEnumerable<string> roots, bool publishKnown = false)
+    {
+        lock (_lock) _roots = roots.ToArray();
+        if (publishKnown && !_known.IsEmpty)
+            Changed?.Invoke(_known.Values.Where(p => _roots.Any(r => IsUnder(p.Path, r))).ToArray());
+        Watch();
+        Rescan();
+    }
+
+    public void Rescan()
+    {
+        if (_disposed) return;
+        lock (_lock) _cts?.Cancel();
+        _wake.Set();
+    }
+
+    public static bool IsUnder(string path, string dir)
+    {
+        dir = Path.TrimEndingDirectorySeparator(dir);
+        return path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)
+            && (path.Length == dir.Length || path[dir.Length] == '\\' || dir.EndsWith('\\'));
+    }
+
+    void Loop()
+    {
+        while (true)
+        {
+            _wake.WaitOne();
+            if (_disposed) return;
+            CancellationTokenSource cts;
+            string[] roots;
+            lock (_lock) { _cts = cts = new(); roots = _roots; }
+            try { Scan(roots, cts.Token); }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Status?.Invoke("読み込みエラー: " + e.Message); }
+        }
+    }
+
+    void Scan(string[] roots, CancellationToken ct)
+    {
+        Status?.Invoke("フォルダを確認中…");
+        var found = new Dictionary<string, Photo>(StringComparer.OrdinalIgnoreCase);
+        bool allOnline = true;
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root))
+            {
+                // 外付けドライブ等が未接続: 索引は消さずに残す
+                allOnline = false;
+                foreach (var p in _known.Values) if (IsUnder(p.Path, root)) found[p.Path] = p;
+                continue;
+            }
+            foreach (var p in Enumerate(root))
+            {
+                ct.ThrowIfCancellationRequested();
+                found[p.Path] = _known.TryGetValue(p.Path, out var k) && k.SameFile(p) ? k : p;
+            }
+        }
+        foreach (var path in _known.Keys) if (!found.ContainsKey(path)) _known.TryRemove(path, out _);
+        foreach (var (path, p) in found) _known[path] = p;
+
+        var all = found.Values.ToArray();
+        Changed?.Invoke((Photo[])all.Clone());
+
+        // 撮影日時と寸法の読み取り
+        var todo = Enumerable.Range(0, all.Length).Where(i => !all[i].HasMeta && !all[i].Cloud)
+            .OrderByDescending(i => all[i].MtimeUtc).ToArray();
+        if (todo.Length > 0)
+        {
+            int done = 0;
+            RunWorkers(Math.Clamp(Environment.ProcessorCount / 2, 2, 6), todo.Length, ct, n =>
+            {
+                int i = todo[n];
+                try { _known[all[i].Path] = all[i] = Imaging.ReadMeta(all[i]); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // 書き出し中など。次の走査で再試行
+                Interlocked.Increment(ref done);
+            }, () =>
+            {
+                Status?.Invoke($"写真を読み込み中 {done:N0} / {todo.Length:N0}");
+                Changed?.Invoke((Photo[])all.Clone());
+            });
+            Changed?.Invoke((Photo[])all.Clone());
+        }
+        SaveIndex(all);
+
+        // 手が空いているうちに、残りのサムネイルを作っておく
+        var missing = all.Where(p => !p.Cloud && p.W > 0 && !_store.Exists(p))
+            .OrderByDescending(p => p.Taken).ToArray();
+        ct.ThrowIfCancellationRequested();
+        if (missing.Length > 0)
+        {
+            int made = 0;
+            RunWorkers(Math.Clamp(Environment.ProcessorCount / 4, 1, 3), missing.Length, ct, n =>
+            {
+                _store.Ensure(missing[n]);
+                Interlocked.Increment(ref made);
+            }, () => Status?.Invoke($"サムネイルを作成中 {made:N0} / {missing.Length:N0}"));
+        }
+        if (allOnline) _store.Prune(all, ct);
+        Status?.Invoke(null);
+    }
+
+    static void RunWorkers(int threads, int count, CancellationToken ct, Action<int> work, Action tick)
+    {
+        int next = -1;
+        var ts = new Thread[threads];
+        for (int t = 0; t < threads; t++)
+        {
+            ts[t] = new Thread(() =>
+            {
+                int i;
+                while (!ct.IsCancellationRequested && (i = Interlocked.Increment(ref next)) < count) work(i);
+            }) { IsBackground = true, Priority = ThreadPriority.Lowest };
+            ts[t].Start();
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        tick();
+        foreach (var t in ts)
+            while (!t.Join(100))
+                if (sw.ElapsedMilliseconds > 1500 && !ct.IsCancellationRequested) { tick(); sw.Restart(); }
+        ct.ThrowIfCancellationRequested();
+    }
+
+    static FileSystemEnumerable<Photo> Enumerate(string root)
+    {
+        const FileAttributes offline = FileAttributes.Offline | (FileAttributes)0x400000; // RECALL_ON_DATA_ACCESS
+        return new(root,
+            (ref FileSystemEntry e) => new Photo(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.Ticks, (e.Attributes & offline) != 0),
+            new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 32 })
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory && Imaging.IsPhoto(e.FileName),
+        };
+    }
+
+    void Watch()
+    {
+        lock (_watchers)
+        {
+            foreach (var w in _watchers) w.Dispose();
+            _watchers.Clear();
+            foreach (var r in _roots)
+            {
+                try
+                {
+                    if (!Directory.Exists(r)) continue;
+                    var w = new FileSystemWatcher(r)
+                    {
+                        IncludeSubdirectories = true, InternalBufferSize = 65536,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    };
+                    void On(object s, FileSystemEventArgs e)
+                    {
+                        if (IsUnder(e.FullPath, Settings.DataDir)) return;
+                        bool folderEvent = e.ChangeType != WatcherChangeTypes.Changed && !Path.HasExtension(e.FullPath);
+                        if (folderEvent || Imaging.IsPhoto(e.FullPath)
+                            || (e is RenamedEventArgs n && (Imaging.IsPhoto(n.OldFullPath) || Directory.Exists(n.FullPath)))
+                            || (e.ChangeType is WatcherChangeTypes.Deleted or WatcherChangeTypes.Created && !File.Exists(e.FullPath)))
+                            _debounce.Change(1500, Timeout.Infinite);
+                    }
+                    w.Created += On; w.Deleted += On; w.Changed += On;
+                    w.Renamed += (s, e) => On(s, e);
+                    w.Error += (_, _) => _debounce.Change(3000, Timeout.Infinite);
+                    w.EnableRaisingEvents = true;
+                    _watchers.Add(w);
+                }
+                catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    void LoadIndex()
+    {
+        try
+        {
+            using var r = new BinaryReader(new BufferedStream(File.OpenRead(IndexPath), 1 << 16));
+            if (r.ReadInt32() != Magic) return;
+            int n = r.ReadInt32();
+            for (int i = 0; i < n; i++)
+            {
+                var p = new Photo(r.ReadString(), r.ReadInt64(), r.ReadInt64(), r.ReadBoolean())
+                {
+                    HasMeta = r.ReadBoolean(), W = r.ReadInt32(), H = r.ReadInt32(),
+                    Orientation = r.ReadByte(), Taken = r.ReadInt64(),
+                };
+                _known[p.Path] = p;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+    }
+
+    static void SaveIndex(Photo[] all)
+    {
+        try
+        {
+            Directory.CreateDirectory(Settings.DataDir);
+            var tmp = IndexPath + ".tmp";
+            using (var w = new BinaryWriter(new BufferedStream(File.Create(tmp), 1 << 16)))
+            {
+                w.Write(Magic); w.Write(all.Length);
+                foreach (var p in all)
+                {
+                    w.Write(p.Path); w.Write(p.Size); w.Write(p.MtimeUtc); w.Write(p.Cloud); w.Write(p.HasMeta);
+                    w.Write(p.W); w.Write(p.H); w.Write(p.Orientation); w.Write(p.Taken);
+                }
+            }
+            File.Move(tmp, IndexPath, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        lock (_lock) _cts?.Cancel();
+        lock (_watchers) foreach (var w in _watchers) w.Dispose();
+        _debounce.Dispose();
+        _wake.Set();
+    }
+}
