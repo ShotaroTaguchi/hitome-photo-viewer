@@ -50,6 +50,7 @@ static class Program
         if (part == "decode") Decoding(photos);
         else if (part == "browse") Browse(photos);
         else if (part == "zoom") Zoom(photos);
+        else if (part == "keep") KeepZoom(args[0]);
         else if (part == "look") Look(photos);
         else if (part == "full") Full(photos);
         else if (part == "wall") WallMenu(photos);
@@ -585,6 +586,52 @@ static class Program
             var gaps = times.Prepend(0).Zip(times, (a, b) => b - a).ToArray();
             Console.WriteLine($"     {(i % 2 == 0 ? "拡大" : "戻す")} 呼び出し {call:0}ms / コマ間隔 最大 {gaps.Max():0}ms / GC {GC.CollectionCount(2) - gc} / {string.Join(" ", gaps.Take(16).Select(g => g.ToString("0")))}");
         }
+        w.Close();
+    }
+
+    /// <summary>拡大したまま写真を切り替える。</summary>
+    static void KeepZoom(string work)
+    {
+        Console.WriteLine("-- 拡大の引き継ぎ");
+        var root = Path.Combine(work, "keep");
+        Directory.CreateDirectory(root);
+        // 大きい写真2枚、縦長1枚、また大きい写真
+        (string Name, int W, int H)[] files = [("a.jpg", 3000, 2000), ("b.jpg", 3000, 2000), ("c.jpg", 1000, 3000), ("d.jpg", 3000, 2000)];
+        foreach (var f in files)
+            if (!File.Exists(Path.Combine(root, f.Name))) Samples.MakeNoise(Path.Combine(root, f.Name), f.W, f.H);
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => !w.Busy && w.Photos.Items.Count == 4, 60000);
+        var names = w.Photos.Items.Select(p => p.Name).ToList();
+        void Go(string name) { w.Step(names.IndexOf(name) - w.Photos.Current); Until(() => w.View.ScreenReady); Pump(100); }
+        bool Near(Point a, Point b) => (a - b).Length < 0.002;
+        w.OpenViewer(names.IndexOf("a.jpg"));
+        Until(() => w.View.ScreenReady); Pump(200);
+        w.View.ZoomTo(1, new Point(w.View.ActualWidth * 0.8, w.View.ActualHeight * 0.3));
+        Until(() => w.View.FullReady); Pump(700);
+        var at = w.View.Center;
+        double zoom = w.View.ZoomPercent;
+        Check("拡大できている", !w.View.IsFit && at.X > 0.5 && at.Y < 0.5, $"{zoom:0}% {at}");
+        Go("b.jpg");
+        Check("次の写真でも倍率と位置が同じ", !w.View.IsFit && w.View.ZoomPercent == zoom && Near(w.View.Center, at), $"{w.View.ZoomPercent:0}% {w.View.Center}");
+        Until(() => w.View.FullReady, 10000);
+        Check("原寸まで読み込む", w.View.FullReady && w.View.Shown!.PixelWidth == 3000);
+        Go("c.jpg");
+        Check("縦長の写真は収まる範囲に寄せる", w.View.ZoomPercent == zoom && Math.Abs(w.View.Center.X - 0.5) < 0.001, $"{w.View.Center}");
+        Go("d.jpg");
+        Check("その次は元の位置に戻る", w.View.ZoomPercent == zoom && Near(w.View.Center, at), $"{w.View.Center}");
+        Go("a.jpg");
+        Check("前へ戻っても同じ", Near(w.View.Center, at));
+        foreach (var n in new[] { "b.jpg", "c.jpg", "d.jpg", "b.jpg" }) w.Step(names.IndexOf(n) - w.Photos.Current);
+        Until(() => w.View.FullReady, 15000);
+        Check("続けて送っても最後の写真が原寸になる", w.View.FullReady && w.View.Shown!.PixelWidth == 3000 && Near(w.View.Center, at));
+        w.View.Fit(); Pump(700);
+        Go("a.jpg");
+        Check("全体表示に戻すと引き継がない", w.View.IsFit);
+        w.View.ZoomTo(1); Pump(500);
+        w.CloseViewer(); w.OpenViewer(names.IndexOf("b.jpg"));
+        Until(() => w.View.ScreenReady); Pump(200);
+        Check("閉じて開き直すと全体表示", w.View.IsFit);
         w.Close();
     }
 
