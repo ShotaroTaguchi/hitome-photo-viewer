@@ -55,7 +55,7 @@ static class Imaging
     /// <summary>指定した枠(px)に収まる大きさで読み込む。0なら原寸。埋め込みプロファイルはsRGBへ変換される。</summary>
     public static BitmapSource Load(Photo p, int boxW, int boxH)
     {
-        if (!p.HasMeta) p = ReadMeta(p);
+        if (!p.HasMeta || p.W <= 0) p = ReadMeta(p); // 前に読めなかったものも、もう一度確かめる
         int decodeW = 0, decodeH = 0;
         if (boxW > 0 && boxH > 0 && p.W > 0)
         {
@@ -76,6 +76,9 @@ static class Imaging
             b = Bake(new FormatConvertedBitmap(b, PixelFormats.Pbgra32, null, 0));
         if (Orient(p.Orientation) is { } t)
             b = Bake(new TransformedBitmap(b, t));
+        // 寸法が分からず縮小を指定できなかったとき、原寸のまま抱え込まない
+        if (boxW > 0 && boxH > 0 && p.W <= 0 && Math.Min((double)boxW / b.PixelWidth, (double)boxH / b.PixelHeight) is < 1 and var k)
+            b = Bake(new TransformedBitmap(b, new ScaleTransform(k, k)));
         return b;
     }
 
