@@ -12,6 +12,7 @@ public sealed class Settings
     public GroupMode Group { get; set; } = GroupMode.Month;
     public double RowHeight { get; set; } = 200;
     public bool Sidebar { get; set; } = true;
+    public bool TopBarPinned { get; set; }
     public bool ShowInfo { get; set; }
     /// <summary>写真に重ねる撮影情報。</summary>
     public bool ShowExif { get; set; } = true;

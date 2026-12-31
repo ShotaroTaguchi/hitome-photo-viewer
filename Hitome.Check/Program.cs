@@ -232,7 +232,7 @@ static class Program
         Check("高精細版の読み込み", new ThumbStore().Load(bigPhoto, ThumbSize.Large).PixelWidth == 1400);
         w.Photos.RowHeight = 200;
         Key(w, System.Windows.Input.Key.Escape);
-        Check("Escで元の画面へ", !w.FullOn && w.Toolbar.IsVisible);
+        Check("Escで元の画面へ", !w.FullOn && !w.TopBar.IsVisible && Grid.GetRow(w.TopBar) == 1);
         w.ToggleTile();
 
         // 一覧のキー操作
@@ -495,7 +495,24 @@ static class Program
         w.OpenViewer(3); MoveMouse(w, wide / 2, 400); w.CloseViewer(); Pump(100);
         Check("1枚表示から戻るとメニューは隠れている", !w.TopBar.IsVisible && w.FullOn);
         Key(w, System.Windows.Input.Key.Escape); Pump(200);
-        Check("全画面を終えるとメニューは元の場所", w.TopBar.IsVisible && Grid.GetRow(w.TopBar) == 0 && w.BarShift.Y == 0 && w.Photos.TranslatePoint(new(0, 0), (UIElement)w.Content).Y >= 55);
+        double Top() => w.Photos.TranslatePoint(new(0, 0), (UIElement)w.Content).Y;
+        w.UpdateLayout();
+        Check("通常の窓でもメニューは隠れていて、写真が上端から並ぶ", !w.TopBar.IsVisible && Top() < 1);
+        MoveMouse(w, 600, 300); MoveMouse(w, 600, 6); Pump(300);
+        Check("通常: 上端に寄せると出る", w.BarShown && Top() < 1 && w.BarShift.Y == 0);
+        Shot(w, "35-bar");
+        MoveMouse(w, 600, 300); Pump(900);
+        Check("通常: 離れると隠れる", !w.BarShown && !w.TopBar.IsVisible);
+        w.TestPointer = new(600, -20); w.TopAt(new(600, -20)); Pump(900);
+        Check("タイトルバーへ抜けても出て、そこにいる間は残る", w.BarShown);
+        MoveMouse(w, 600, 300); Pump(900);
+        void BarPin() => w.BarPinBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        MoveMouse(w, 600, 0); BarPin(); MoveMouse(w, 600, 300); Pump(900); w.UpdateLayout();
+        Check("ピンで固定できる", w.TopBar.IsVisible && Grid.GetRow(w.TopBar) == 0 && w.BarShift.Y == 0 && Top() >= 55);
+        MoveMouse(w, 600, 20); BarPin(); w.UpdateLayout();
+        Check("外すと、離れるまで重ねて見せる", w.BarShown && Top() < 1);
+        MoveMouse(w, 600, 300); Pump(900);
+        Check("その後は隠れる", !w.TopBar.IsVisible);
         w.SizeSlider.Value = Math.Log(130); w.ToggleTile(); w.Photos.ScrollTo(300, false);
         Shot(w, "33-rows-exif");
         foreach (var on in new[] { true, false, true })
