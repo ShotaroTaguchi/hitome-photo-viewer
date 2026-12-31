@@ -186,11 +186,11 @@
             </UniformGrid>
           </Border>
           <DockPanel Margin="0,12,0,-4">
-            <CheckBox x:Name="UpdateOpt" DockPanel.Dock="Right" Margin="0,0,-4,0" Click="UpdateOpt_Click"/>
-            <TextBlock Text="更新を自動で確認" VerticalAlignment="Center" ToolTip="起動時に更新を確認します"/>
+            <CheckBox x:Name="UpdateOpt" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="UpdateOpt_Click"/>
+            <TextBlock Text="起動時に更新を確認" VerticalAlignment="Center"/>
           </DockPanel>
           <DockPanel Margin="0,12,0,0">
-            <Button x:Name="CheckBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Height="32" Click="Check_Click"/>
+            <Button x:Name="CheckBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Height="32" BorderThickness="1" Click="Check_Click"/>
             <TextBlock x:Name="AboutText" VerticalAlignment="Center"/>
           </DockPanel>
           <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,8,0,0">

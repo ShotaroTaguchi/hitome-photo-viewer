@@ -327,8 +327,10 @@ public partial class MainWindow : Window
     void ShowCheckBtn()
     {
         if (!CheckBtn.IsEnabled) return; // 確認や更新の途中
-        CheckBtn.Content = _release is { } r ? $"{Updater.Short(r.Version)}に更新" : "更新を確認";
-        CheckBtn.SetResourceReference(BackgroundProperty, _release == null ? "Field" : "Accent");
+        CheckBtn.Content = _release is { } r ? $"{Updater.Short(r.Version)}に更新" : "今すぐ確認";
+        if (_release == null) CheckBtn.Background = System.Windows.Media.Brushes.Transparent;
+        else CheckBtn.SetResourceReference(BackgroundProperty, "Accent");
+        CheckBtn.SetResourceReference(BorderBrushProperty, _release == null ? "Grip" : "Accent");
         CheckBtn.SetResourceReference(ForegroundProperty, _release == null ? "Fg" : "OnAccent");
     }
 

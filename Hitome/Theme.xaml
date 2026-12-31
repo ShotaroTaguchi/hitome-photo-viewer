@@ -8,13 +8,14 @@
   <Style x:Key="Btn" TargetType="Button">
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
     <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Padding" Value="12,0"/>
     <Setter Property="Height" Value="36"/>
     <Setter Property="Focusable" Value="False"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border Background="{TemplateBinding Background}" CornerRadius="6">
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
             <Border x:Name="o" CornerRadius="6" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
@@ -202,6 +203,29 @@
             <Trigger Property="IsChecked" Value="{x:Null}">
               <Setter TargetName="b" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
               <Setter TargetName="g" Property="Text" Value="&#xE738;"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- すぐに効くオン・オフ -->
+  <Style x:Key="Switch" TargetType="CheckBox">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Border Background="Transparent" Padding="0,6">
+            <Border x:Name="b" Width="40" Height="20" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Edge}" Background="Transparent">
+              <Ellipse x:Name="k" Width="12" Height="12" Margin="3,0" HorizontalAlignment="Left" Fill="{DynamicResource Edge}"/>
+            </Border>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Fg}"/></Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="b" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="k" Property="Fill" Value="{DynamicResource OnAccent}"/><Setter TargetName="k" Property="HorizontalAlignment" Value="Right"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
