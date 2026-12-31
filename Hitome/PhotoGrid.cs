@@ -12,8 +12,6 @@ sealed class PhotoGrid : FrameworkElement
 {
     const double HeaderH = 64;
     public const double MinSize = 90;
-    /// <summary>「1行に1枚」を表す大きさ。窓の幅が変わっても1枚のまま保つ。</summary>
-    public const double Single = 100000;
 
     double Dpi => VisualTreeHelper.GetDpi(this).DpiScaleX;
     /// <summary>線の太さ。画面の画素にそろえ、どの線も同じ太さに見えるようにする。</summary>
@@ -34,7 +32,7 @@ sealed class PhotoGrid : FrameworkElement
     readonly List<Row> _rows = [];
     double[] _x = [], _w = [];
     IReadOnlyList<PhotoGroup> _groups = [];
-    double _offset, _target, _rowHeight = 200, _line = 4, _viewH, _drawn = 200, _wheel;
+    double _offset, _target, _rowHeight = 200, _line = 4, _viewH, _drawn = 200;
     bool _animating, _redrawQueued, _tile, _fitted, _wall, _byKey;
     Mark? _mark;
     Point _markPoint;
@@ -61,11 +59,10 @@ sealed class PhotoGrid : FrameworkElement
     }
 
     double Inner => Math.Max(100, ActualWidth - PadX * 2);
-    double SingleAt => Math.Max(160, _tile ? Inner / 1.5 : Math.Min(Inner / 1.5, ActualHeight));
-    bool IsSingle => _rowHeight >= SingleAt;
-    int Columns => IsSingle ? 1 : Math.Max(1, (int)Math.Round(Inner / _rowHeight));
-    /// <summary>大きさの上限。ここまで上げると1行に1枚になる。</summary>
-    public double MaxSize => SingleAt * 1.1;
+    /// <summary>大きさの上限。横に2枚ほど。1枚だけを見るのは1枚表示に任せる。</summary>
+    public double MaxSize => Math.Max(160, _tile ? Inner / 2 : Math.Min(Inner / 3, ActualHeight));
+    double Size => Math.Min(_rowHeight, MaxSize);
+    int Columns => Math.Max(2, (int)Math.Round(Inner / Size));
 
     /// <summary>1行の高さの目安(タイルでは1辺の目安)。</summary>
     public double RowHeight
@@ -74,25 +71,27 @@ sealed class PhotoGrid : FrameworkElement
         set
         {
             value = Math.Max(MinSize, value);
-            if (ActualWidth > 0 && value >= SingleAt) value = Single;
+            if (ActualWidth > 0) value = Math.Min(value, Math.Max(MinSize, MaxSize));
             if (value == _rowHeight) return;
             _rowHeight = value;
             Relayout();
         }
     }
 
-    public string SizeText => IsSingle ? "1枚ずつ" : _tile ? $"横に{Columns}枚" : $"高さ {_rowHeight:0} px";
+    public string SizeText => _tile ? $"横に{Columns}枚" : $"高さ {Size:0} px";
 
-    /// <summary>指している写真をその場に保ったまま、1段階大きく(小さく)する。</summary>
-    public void StepSize(int dir, Point at)
+    /// <summary>指している写真をその場に保ったまま、1段階大きく(小さく)する。これ以上大きくできないときは false。</summary>
+    public bool StepSize(int dir, Point at)
     {
+        if (dir > 0 && (_tile ? Columns <= 2 : Size >= MaxSize - 0.5)) return false;
         if (_mark == null || at != _markPoint) (_mark, _markPoint) = (MarkAt(at), at);
         if (_tile)
         {
             int c = Columns, n = dir > 0 ? Math.Min(c - 1, (int)(c / 1.12)) : Math.Max(c + 1, (int)Math.Ceiling(c * 1.12));
-            RowHeight = n <= 1 ? Single : Inner / n;
+            RowHeight = Inner / Math.Max(2, n);
         }
-        else RowHeight = Math.Min(_rowHeight, SingleAt) * (dir > 0 ? 1.15 : 1 / 1.15);
+        else RowHeight = Size * (dir > 0 ? 1.15 : 1 / 1.15);
+        return true;
     }
 
     /// <summary>写真を区切る線の太さ。</summary>
@@ -174,7 +173,7 @@ sealed class PhotoGrid : FrameworkElement
             if (IndexOf(v.Path) is >= 0 and var i)
             {
                 var r = _rows[RowOf(i)];
-                y = IsSingle ? RowTop(r) : r.Y + v.In * r.H - v.At * _viewH;
+                y = r.Y + v.In * r.H - v.At * _viewH;
             }
         }
         _offset = _target = Math.Clamp(y, 0, MaxOffset);
@@ -196,29 +195,26 @@ sealed class PhotoGrid : FrameworkElement
         int n = Items.Count;
         if (_x.Length < n) { _x = new double[n]; _w = new double[n]; }
         double width = Inner, y = 0;
-        _fitted = IsSingle;
+        _fitted = !_tile && _rowHeight >= MaxSize;
         if (_tile)
         {
             int cols = Columns;
             double side = (width - Gap * (cols - 1)) / cols;
-            // 横1枚の正方形は画面からはみ出すので、画面いっぱいの大きさにする
-            double high = cols == 1 && ActualHeight > 100 ? Math.Min(side, ActualHeight - PadTop * 2) : side;
-            _drawn = Math.Max(high, side / 1.5);
+            _drawn = side;
             y = PadTop;
             for (int i = 0; i < n; i += cols)
             {
                 int c = Math.Min(cols, n - i);
                 for (int k = 0; k < c; k++) { _x[i + k] = PadX + k * (side + Gap); _w[i + k] = side; }
-                _rows.Add(new(y, high, i, c, 0));
-                y += high + Gap;
+                _rows.Add(new(y, side, i, c, 0));
+                y += side + Gap;
             }
             Extent = n == 0 ? 0 : y - Gap + PadTop;
             return;
         }
         // 大きくしても、1枚の全体が見出しごと画面に収まるようにする
-        bool one = _fitted;
         double view = Math.Max(160, ActualHeight - PadTop * 2 - (_groups.Any(g => g.Title.Length > 0) ? HeaderH : 0));
-        double want = _drawn = Math.Min(_rowHeight, view);
+        double want = _drawn = Math.Min(Size, view);
         y = 8;
         for (int g = 0; g < _groups.Count; g++)
         {
@@ -233,7 +229,6 @@ sealed class PhotoGrid : FrameworkElement
                 while (j < end)
                 {
                     double a = Math.Clamp(Items[j].Aspect, 0.4, 4);
-                    if (one && j > i) break;
                     double next = (sum + a) * want + Gap * (j - i);
                     if (next >= width)
                     {
@@ -248,7 +243,7 @@ sealed class PhotoGrid : FrameworkElement
                 }
                 double h = full ? (width - Gap * (j - i - 1)) / sum : want, x = PadX;
                 if (h > view) { h = view; _fitted = true; }
-                if (one || h == view) x += Math.Max(0, width - sum * h - Gap * (j - i - 1)) / 2;
+                if (h == view) x += Math.Max(0, width - sum * h - Gap * (j - i - 1)) / 2;
                 for (int k = i; k < j; k++)
                 {
                     _x[k] = x;
@@ -266,9 +261,8 @@ sealed class PhotoGrid : FrameworkElement
     protected override void OnRenderSizeChanged(SizeChangedInfo info)
     {
         base.OnRenderSizeChanged(info);
-        if (info.WidthChanged || _fitted || IsSingle) { Relayout(); return; }
-        _viewH = ActualHeight;
-        _mark = null;
+        if (info.WidthChanged || _fitted) { Relayout(); return; }
+        _viewH = ActualHeight; // 並びは変わらないので動かさない。目印は、あとで元の幅に戻るときのために残す
         _offset = _target = Math.Clamp(_offset, 0, MaxOffset);
         Scrolled?.Invoke();
     }
@@ -470,7 +464,7 @@ sealed class PhotoGrid : FrameworkElement
         Scrolled?.Invoke();
     }
 
-    public void EnsureVisible(int i, bool smooth = true)
+    public void EnsureVisible(int i, bool smooth)
     {
         if (i < 0 || i >= Items.Count) return;
         var r = _rows[RowOf(i)];
@@ -486,26 +480,10 @@ sealed class PhotoGrid : FrameworkElement
     {
         if (Keyboard.Modifiers == ModifierKeys.Control) return; // 親がサイズ変更に使う
         e.Handled = true;
-        if (!IsSingle) { ScrollTo(_target - e.Delta * 1.3, true); return; }
-        _wheel += e.Delta;
-        for (; Math.Abs(_wheel) >= 120; _wheel -= Math.Sign(_wheel) * 120) StepRow(-Math.Sign(_wheel));
+        ScrollTo(_target - e.Delta * 1.3, true);
     }
 
     /// <summary>1行1枚のときに止める位置。写真を画面の中央に置く。見出しがある写真は、見出しから見せる。</summary>
-    double RowTop(Row r) => Math.Clamp(!_tile && r.Start == _groups[r.Group].Start && _groups[r.Group].Title.Length > 0
-        ? r.Y - HeaderH : r.Y - (ActualHeight - r.H) / 2, 0, MaxOffset);
-
-    /// <summary>1行1枚のときは、次の写真が画面の中央に来るように1枚ずつ送る。</summary>
-    void StepRow(int dir)
-    {
-        if (_rows.Count == 0) return;
-        int i = Math.Min(FirstRow(_target + ActualHeight / 2), _rows.Count - 1);
-        // 途中で止まっているときは、まず進む向きで最初に当たる写真に合わせる
-        if (dir > 0) { while (i < _rows.Count - 1 && RowTop(_rows[i]) <= _target + 1) i++; }
-        else while (i > 0 && RowTop(_rows[i]) >= _target - 1) i--;
-        ScrollTo(RowTop(_rows[i]), true);
-    }
-
     // ---- マウス・キーボード ----
 
     public int HitTest(Point p)
@@ -544,11 +522,10 @@ sealed class PhotoGrid : FrameworkElement
         if (Items.Count == 0) return false;
         switch (k)
         {
-            case Key.PageDown or Key.PageUp when IsSingle: StepRow(k == Key.PageDown ? 1 : -1); return true;
-            case Key.PageDown: ScrollTo(_target + ActualHeight * 0.9, true); return true;
-            case Key.PageUp: ScrollTo(_target - ActualHeight * 0.9, true); return true;
-            case Key.Home: ScrollTo(0, true); return true;
-            case Key.End: ScrollTo(MaxOffset, true); return true;
+            case Key.PageDown: ScrollTo(_target + ActualHeight * 0.9, false); return true;
+            case Key.PageUp: ScrollTo(_target - ActualHeight * 0.9, false); return true;
+            case Key.Home: ScrollTo(0, false); return true;
+            case Key.End: ScrollTo(MaxOffset, false); return true;
             case Key.Enter or Key.Space when _current >= 0: Opened?.Invoke(_current); return true;
             case Key.Left or Key.Right or Key.Up or Key.Down: break;
             default: return false;
@@ -566,7 +543,7 @@ sealed class PhotoGrid : FrameworkElement
         }
         _byKey = true;
         Current = next;
-        EnsureVisible(next);
+        EnsureVisible(next, false);
         return true;
     }
 }
