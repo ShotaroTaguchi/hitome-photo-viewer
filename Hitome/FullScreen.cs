@@ -20,15 +20,15 @@ sealed class FullScreen(Window window)
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint h, out Rect r);
     [DllImport("user32.dll")] static extern bool GetWindowPlacement(nint h, ref Placement p);
     [DllImport("user32.dll")] static extern bool SetWindowPlacement(nint h, ref Placement p);
-    [DllImport("user32.dll")] static extern bool ShowWindow(nint h, int cmd);
     [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint h, int flags);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint m, ref MonitorInfo i);
     [DllImport("user32.dll")] static extern bool GetClientRect(nint h, out Rect r);
     [DllImport("user32.dll")] static extern int MapWindowPoints(nint from, nint to, ref Rect r, int n);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint h, int attr, ref int v, int size);
 
-    const int Style = -16, Maximized = 3;
-    const nint Frame = 0x00CF0000, MaximizedBit = 0x01000000; // WS_OVERLAPPEDWINDOW, WS_MAXIMIZE
+    const int Style = -16;
+    // 題名の帯・枠・最大化ボタン。最小化とシステムメニューは残し、タスクバーから普通に操作できるようにする
+    const nint Frame = 0x00C50000, MaximizedBit = 0x01000000;
     const uint Changed = 0x0220; // SWP_FRAMECHANGED | SWP_NOOWNERZORDER
 
     Placement _place;
@@ -64,9 +64,8 @@ sealed class FullScreen(Window window)
             SetStyle(h, _style & ~MaximizedBit);
             if ((_style & MaximizedBit) != 0)
             {
-                ShowWindow(h, Maximized);
-                _place.Show = Maximized;
-                SetWindowPlacement(h, ref _place); // 最大化を解除したときの位置を元どおりにする
+                _place.Show = 1; // 最大化も全画面として扱うので、戻る先はその前の窓
+                SetWindowPlacement(h, ref _place);
             }
             else Move(h, _rect);
         }

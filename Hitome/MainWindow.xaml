@@ -47,7 +47,12 @@
         <DockPanel x:Name="Toolbar" Height="56" Margin="8,0,12,0" LastChildFill="True">
           <Button Style="{StaticResource IconBtn}" Content="&#xE700;" ToolTip="フォルダ一覧の表示 (Ctrl+B)" Click="Sidebar_Click"/>
           <Button x:Name="BarPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
-          <Button x:Name="FullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE740;" ToolTip="写真だけを全画面で (F11)" Click="Full_Click"/>
+          <!-- 全画面ではタイトルバーがないので、窓の操作をここに置く。右上の角まで反応する -->
+          <StackPanel x:Name="WinBtns" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" Visibility="Collapsed">
+            <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click"/>
+            <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す (Esc)" Click="Full_Click"/>
+            <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
+          </StackPanel>
           <Button x:Name="LookBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE790;" ToolTip="線の太さ・明るさ" Click="Look_Click" Margin="8,0,0,0"/>
           <Slider x:Name="SizeSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="写真の大きさ (Ctrl+ホイール)。右端で1枚ずつ" Focusable="False" IsMoveToPointEnabled="True"/>
           <Button x:Name="TileBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xECA5;" ToolTip="正方形タイルで敷き詰める (T)" Click="Tile_Click" Margin="4,0,0,0"/>
@@ -123,7 +128,9 @@
               <Button Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click"/>
               <Button x:Name="ExifBtn" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="Exif_Click" Margin="4,0,0,0"/>
               <Button x:Name="InfoBtn" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
+              <Button x:Name="ViewMinBtn" Style="{StaticResource IconBtn}" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click" Margin="4,0,0,0"/>
               <Button x:Name="ViewFullBtn" Style="{StaticResource IconBtn}" Content="&#xE740;" ToolTip="全画面 (F11)" Click="Full_Click" Margin="4,0,0,0"/>
+              <Button x:Name="ViewCloseBtn" Style="{StaticResource IconBtn}" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click" Margin="4,0,0,0"/>
             </StackPanel>
           </Border>
         </Grid>
