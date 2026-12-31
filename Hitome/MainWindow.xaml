@@ -53,6 +53,7 @@
             <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す" Click="Restore_Click"/>
             <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
           </StackPanel>
+          <Button x:Name="UpdateBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Click="Update_Click" Margin="8,0,0,0" Visibility="Collapsed"/>
           <Button x:Name="FullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Click="Full_Click"/>
           <Button x:Name="LookBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE790;" ToolTip="線の太さ・明るさ" Click="Look_Click" Margin="8,0,0,0"/>
           <Slider x:Name="SizeSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="写真の大きさ (Ctrl+ホイール)" Focusable="False" IsMoveToPointEnabled="True"/>
@@ -167,6 +168,10 @@
               <RadioButton x:Name="AutoOpt" Style="{StaticResource Segment}" Content="自動" ToolTip="Windowsの設定に合わせる" Click="Theme_Click"/>
             </UniformGrid>
           </Border>
+          <DockPanel Margin="0,12,0,-4">
+            <CheckBox x:Name="UpdateOpt" DockPanel.Dock="Right" Margin="0,0,-4,0" Click="UpdateOpt_Click"/>
+            <TextBlock x:Name="UpdateLabel" VerticalAlignment="Center" ToolTip="起動したときに、GitHubで最新版の番号を確かめます"/>
+          </DockPanel>
         </StackPanel>
       </Border>
     </Popup>

@@ -34,6 +34,7 @@ public partial class App : Application
             w.Closed += (_, _) => _only.Dispose(); // 閉じた直後に開き直せるように、終了を待たずに手放す
             ThreadPool.RegisterWaitForSingleObject(_call, (_, _) => Dispatcher.BeginInvoke(w.BringUp), null, Timeout.Infinite, false);
             w.Show();
+            w.StartUpdates();
         }
         catch (Exception x)
         {

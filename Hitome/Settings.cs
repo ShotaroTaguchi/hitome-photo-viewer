@@ -32,6 +32,8 @@ public sealed class Settings
     public double Width { get; set; } = 1280;
     public double Height { get; set; } = 800;
     public bool Maximized { get; set; }
+    /// <summary>新しい版があるかを、起動したときに確かめる。</summary>
+    public bool CheckUpdates { get; set; } = true;
 
     /// <summary>設定・索引・サムネイルの保存先。環境変数 HITOME_DATA で変更できる。</summary>
     public static string DataDir { get; } =
