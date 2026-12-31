@@ -539,31 +539,53 @@ static class Program
         var sizes = new List<string>();
         var src = (System.Windows.Interop.HwndSource)PresentationSource.FromVisual(w)!;
         src.AddHook((IntPtr h, int m, IntPtr a, IntPtr l, ref bool handled) => { if (m == 5) { sizes.Add($"{(int)l & 0xFFFF}x{(int)l >> 16}"); } return IntPtr.Zero; });
-        foreach (var max in new[] { false, true })
+        w.Photos.ScrollTo(w.Photos.MaxOffset * 0.5, false);
+        Pump(700);
+        (double, double, double, double, WindowState) Now() => (w.ActualWidth, w.ActualHeight, w.Left, w.Top, w.WindowState);
+        var bounds = Now();
+        double off = w.Photos.Offset;
+        void Back(string how) => Check(how + "元の窓と位置に戻る", !w.FullOn && bounds == Now() && Math.Abs(off - w.Photos.Offset) < 1, $"{bounds} → {Now()} / 一覧 {off:0} → {w.Photos.Offset:0}");
+        for (int i = 0; i < 4; i++)
         {
-            w.WindowState = max ? WindowState.Maximized : WindowState.Normal;
+            bool button = i % 2 == 1;
+            sizes.Clear();
+            if (button) SendMessage(src.Handle, 0x112, 0xF030, 0); else w.ToggleFull();
             Pump(700);
-            w.Photos.ScrollTo(w.Photos.MaxOffset * 0.5, false);
-            Pump(700);
-            var bounds = (w.ActualWidth, w.ActualHeight, w.Left, w.Top, w.WindowState, w.RestoreBounds);
-            double off = w.Photos.Offset;
-            for (int i = 0; i < 3; i++)
-            {
-                sizes.Clear();
-                w.ToggleFull(); Pump(900);
-                string into = string.Join(" ", sizes);
-                bool one = sizes.Count == 1 && w.ActualHeight >= SystemParameters.PrimaryScreenHeight;
-                sizes.Clear();
-                w.ToggleFull(); Pump(900);
-                Check(max ? "最大化から" : "通常の窓から", one && sizes.Count == 1, $"入る {into} / 戻る {string.Join(" ", sizes)}");
-            }
-            var now = (w.ActualWidth, w.ActualHeight, w.Left, w.Top, w.WindowState, w.RestoreBounds);
-            if (max) (now.Left, now.Top) = (bounds.Left, bounds.Top); // 最大化中の Left/Top に意味はない。戻り先は RestoreBounds が表す
-            Check("元の窓と位置に戻る", bounds == now && Math.Abs(off - w.Photos.Offset) < 1, $"{bounds} → {now} / 一覧 {off:0} → {w.Photos.Offset:0}");
+            string into = string.Join(" ", sizes);
+            bool one = w.FullOn && sizes.Count == 1 && w.ActualHeight >= SystemParameters.PrimaryScreenHeight;
+            sizes.Clear();
+            w.ToggleFull(); Pump(700);
+            Check(button ? "最大化ボタン: 1回で広がり、1回で戻る" : "F11: 1回で広がり、1回で戻る", one && sizes.Count == 1, $"入る {into} / 戻る {string.Join(" ", sizes)}");
         }
-        w.ToggleFull(); w.Close();
-        Check("全画面のまま閉じても最大化を覚える", Settings.Load() is { Maximized: true, Width: > 1300 and < 1400 });
+        Back("");
+        w.WindowState = WindowState.Maximized; Pump(700); // Win+↑ や上端へのドラッグに相当
+        Check("ほかの方法で最大化しても全画面になる", w.FullOn && w.WindowState == WindowState.Normal && w.ActualHeight >= SystemParameters.PrimaryScreenHeight);
+        MoveMouse(w, 600, 0); Pump(300);
+        Check("上のバーに窓の操作が出る", w.BarShown && w.WinBtns.IsVisible && w.WinBtns.TranslatePoint(new(w.WinBtns.ActualWidth, 0), w) is var corner && Math.Abs(corner.X - w.ActualWidth) < 1 && corner.Y < 1);
+        Shot(w, "50-full-buttons");
+        MoveMouse(w, 600, 400); Pump(700);
+        w.WindowState = WindowState.Minimized; Pump(500);
+        w.WindowState = WindowState.Normal; Pump(500);
+        Check("最小化して戻しても全画面のまま", w.FullOn && w.ActualHeight >= SystemParameters.PrimaryScreenHeight, $"{Now()}");
+        w.ToggleFull(); Pump(700);
+        Back("最大化から");
+        w.OpenViewer(3); Pump(300);
+        SendMessage(src.Handle, 0x112, 0xF030, 0); Pump(500);
+        Shot(w, "51-viewer-buttons");
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
+        Check("1枚表示で広げたら、一覧に戻っても広いまま", !w.ViewerOpen && w.FullOn);
+        w.Close();
+        Check("広げたまま閉じると、元の大きさも一緒に覚える", Settings.Load() is { Maximized: true, Width: > 1300 and < 1400, Left: 60, Top: 40 }, $"{Settings.Load().Left},{Settings.Load().Top} {Settings.Load().Width}x{Settings.Load().Height}");
+        w = new MainWindow { ShowInTaskbar = false, ShowActivated = false };
+        w.Show(); Pump(700);
+        Check("次は最初から広がっている", w.FullOn && w.ActualHeight >= SystemParameters.PrimaryScreenHeight, $"{Now()}");
+        w.ToggleFull(); Pump(700);
+        Check("そこから元の窓に戻れる", bounds == Now(), $"{bounds} → {Now()}");
+        w.Close();
+        Check("窓に戻して閉じたら、次は窓で開く", !Settings.Load().Maximized);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr wp, IntPtr lp);
 
     static void Zoom(string root)
     {
