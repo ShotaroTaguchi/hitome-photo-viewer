@@ -65,9 +65,10 @@ public partial class MainWindow : Window
         StateChanged += (_, _) =>
         {
             // Win+↑ や、画面の上端へのドラッグで最大化されたとき
-            if (WindowState == WindowState.Maximized && !_full) Dispatcher.BeginInvoke(() => { if (WindowState == WindowState.Maximized && !_full) ToggleFull(true); });
+            if (WindowState == WindowState.Maximized && !_full) Dispatcher.BeginInvoke(() => { if (WindowState == WindowState.Maximized && !_full) Maximize(); });
+            else if (WindowState == WindowState.Normal) Dispatcher.BeginInvoke(_screen.Refit); // 最小化している間に変わった分
         };
-        TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { ToggleFull(); e.Handled = true; } };
+        TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
         _lib.Changed += all => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnLibrary(all));
@@ -137,13 +138,21 @@ public partial class MainWindow : Window
         PreviewMouseWheel += (_, e) =>
         {
             bool size = Keyboard.Modifiers == ModifierKeys.Control, gap = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
-            if (ViewerOpen || !(size || gap)) return;
+            if (!size && (ViewerOpen || !gap)) return;
+            // 一覧と1枚表示をまたいだ直後は、回し続けている勢いで拡大や縮小まで進まないよう、いったん止まるのを待つ
+            bool flowing = _crossed && Environment.TickCount64 - _wheelAt < 250;
+            _wheelAt = Environment.TickCount64;
+            _crossed = flowing;
+            if (flowing) { e.Handled = true; return; }
+            if (ViewerOpen && !(View.IsFit && e.Delta < 0)) return; // 写真の拡大に使う
             e.Handled = true;
             _notch = Math.Sign(e.Delta) == Math.Sign(_notch) ? _notch + e.Delta : e.Delta; // 細かく届くタッチパッドは、1段分たまるまで待つ
             if (Math.Abs(_notch) < 120) return;
             int dir = Math.Sign(_notch);
             _notch = 0;
-            if (gap) StepGap(dir); else StepSize(dir, e.GetPosition(Photos));
+            if (ViewerOpen) { _crossed = true; CloseViewer(); }
+            else if (gap) StepGap(dir);
+            else StepSize(dir, e.GetPosition(Photos));
         };
         PreviewKeyDown += OnKey;
         PreviewMouseDown += (_, e) =>
@@ -196,9 +205,17 @@ public partial class MainWindow : Window
         SizeLabel.Text = Photos.SizeText;
     }
 
+    bool _crossed;
+    long _wheelAt;
+
+    /// <summary>大きさを1段階変える。一番大きいところからさらに上げると、指している写真の1枚表示になる。</summary>
     internal void StepSize(int dir, Point at)
     {
-        Photos.StepSize(dir, at);
+        if (!Photos.StepSize(dir, at))
+        {
+            if (Photos.HitTest(at) is >= 0 and var i) { _crossed = true; OpenViewer(i); }
+            return;
+        }
         SyncSize();
         if (_full) Toast((null, Photos.SizeText));
     }
@@ -244,11 +261,11 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)!.AddHook(OnMaximize);
-        if (_s.Maximized) ToggleFull(true, false); // 前回広げたまま閉じたときは、最初から広げて出す
+        if (_s.Maximized) Maximize(false); // 前回広げたまま閉じたときは、最初から広げて出す
         PaintFrame();
-        // 横1枚で並べるときに足りる細かさ。縦横どちらの画面でもぼけないよう、少し余裕を持たせる
+        // 横2枚のタイルで足りる細かさ。長辺で指定するので、正方形に切り抜く分の余裕を持たせる
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        ThumbLoader.HugePx = (int)Math.Clamp(Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight) * dpi * 1.25, 2000, 4200);
+        ThumbLoader.HugePx = (int)Math.Clamp(Math.Max(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight) * dpi * 0.8, 2000, 4200);
     }
 
     /// <summary>タイトルバーの色を配色に合わせる。</summary>
@@ -263,16 +280,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 最大化(☐ボタンやタイトルバーのダブルクリック)を、枠なしの全画面に置き換える。
-    /// タイトルバーが残るだけの最大化は全画面とほとんど変わらないので、広げた状態は1種類にする。
+    /// 最大化(☐ボタンやタイトルバーのダブルクリック)を、タイトルバーのない最大化に置き換える。
+    /// タスクバーは残すので、常に表示している人にも普通の最大化として使える。
     /// </summary>
     nint OnMaximize(nint h, int msg, nint wp, nint lp, ref bool handled)
     {
         if (msg == 0x0112 && ((int)wp & 0xFFF0) == 0xF030 && !_full && WindowState == WindowState.Normal) // WM_SYSCOMMAND, SC_MAXIMIZE
         {
             handled = true;
-            ToggleFull(true);
+            Maximize();
         }
+        else if (msg == 0x007E || (msg == 0x001A && wp == 0x2F)) Dispatcher.BeginInvoke(_screen.Refit); // 解像度、タスクバーを除いた広さの変更
         return 0;
     }
 
@@ -733,7 +751,7 @@ public partial class MainWindow : Window
     internal void CloseViewer()
     {
         if (!ViewerOpen) return;
-        if (_full && !_fullFromGrid) ToggleFull();
+        if (_coverInViewer) ToggleFull();
         _idle.Stop();
         Viewer.Cursor = null;
         Viewer.Visibility = Visibility.Collapsed;
@@ -914,10 +932,12 @@ public partial class MainWindow : Window
         Photos.Wall = wall;
         WinBtns.Visibility = wall ? Visibility.Visible : Visibility.Collapsed;
         Toolbar.Margin = new(8, 0, wall ? 0 : 12, 0);
-        ViewMinBtn.Visibility = ViewCloseBtn.Visibility = _full ? Visibility.Visible : Visibility.Collapsed;
-        ViewFullBtn.Content = _full ? "\uE923" : "\uE740";
-        ViewFullBtn.FontSize = _full ? 12 : 16;
-        ViewFullBtn.ToolTip = _full ? "ウインドウに戻す (F11)" : "全画面 (F11)";
+        ViewWinBtns.Visibility = _full ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var b in new[] { FullBtn, ViewFullBtn })
+        {
+            b.Content = _screen.Cover ? "\uE73F" : "\uE740";
+            b.ToolTip = _screen.Cover ? "全画面を終了 (F11)" : "全画面。タスクバーも隠す (F11)";
+        }
     }
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
@@ -948,18 +968,45 @@ public partial class MainWindow : Window
         Chrome.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 100 : 300)));
     }
 
-    /// <param name="stay">1枚表示を閉じても全画面のままにする。窓を広げる操作で入ったとき。</param>
-    internal void ToggleFull(bool stay = false, bool hint = true)
+    bool _coverFromMax, _coverInViewer;
+    internal bool CoverOn => _screen.Cover;
+
+    /// <summary>タスクバーを残して広げる。</summary>
+    internal void Maximize(bool hint = true)
     {
-        if (!_full) _window = WindowRect;
-        _fullFromGrid = !_full && (stay || !ViewerOpen);
+        if (_full) return;
+        _window = WindowRect;
+        _fullFromGrid = true; // 1枚表示で広げても、一覧に戻ったときは広いまま
         _wallSide = false;
+        SetScreen(true, false, hint);
+    }
+
+    /// <summary>画面全部を使う全画面と、その前の状態を行き来する。</summary>
+    internal void ToggleFull()
+    {
+        if (_screen.Cover) { SetScreen(_coverFromMax, false, false); return; }
+        _coverFromMax = _full;
+        _coverInViewer = ViewerOpen;
+        if (!_full)
+        {
+            _window = WindowRect;
+            _fullFromGrid = !ViewerOpen;
+            _wallSide = false;
+        }
+        SetScreen(true, true, true);
+    }
+
+    internal void RestoreWindow() => SetScreen(false, false, false);
+
+    void SetScreen(bool on, bool cover, bool hint)
+    {
+        if (!cover) _coverInViewer = false;
         _screen.Toggling = LayoutFull;
-        _screen.Toggle();
-        if (!_full) HideToast(null, EventArgs.Empty);
-        else if (!hint) return;
-        else if (ViewerOpen) Toast(("Esc", _fullFromGrid ? "一覧に戻る" : "ウインドウに戻す"), ("E", "Exif"), ("I", "情報パネル"));
-        else Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("Ctrl+ホイール", "大きさ"), ("Esc", "ウインドウに戻す"));
+        _screen.Set(on, cover);
+        string esc = cover ? "全画面を終了" : "ウインドウに戻す";
+        if (!hint) HideToast(null, EventArgs.Empty);
+        else if (ViewerOpen) Toast(("Esc", _coverInViewer ? esc : "一覧に戻る"), ("E", "Exif"), ("I", "情報パネル"));
+        else Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("Ctrl+ホイール", "大きさ"), ("Esc", esc));
     }
 
     internal void ToggleInfo()
@@ -972,6 +1019,7 @@ public partial class MainWindow : Window
 
     void Back_Click(object s, RoutedEventArgs e) => CloseViewer();
     void Full_Click(object s, RoutedEventArgs e) => ToggleFull();
+    void Restore_Click(object s, RoutedEventArgs e) => RestoreWindow();
     void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Close_Click(object s, RoutedEventArgs e) => Close();
     void Exif_Click(object s, RoutedEventArgs e) => ToggleExif();
@@ -998,7 +1046,7 @@ public partial class MainWindow : Window
                 case Key.Left or Key.Up or Key.Back or Key.PageUp: Step(-1); break;
                 case Key.Home: ShowAt(0); break;
                 case Key.End: ShowAt(Photos.Items.Count - 1); break;
-                case Key.Escape when _full && !_fullFromGrid: ToggleFull(); break;
+                case Key.Escape when _coverInViewer: ToggleFull(); break;
                 case Key.Escape or Key.Enter: CloseViewer(); break;
                 case Key.F: ToggleFull(); break;
                 case Key.I: ToggleInfo(); break;
@@ -1013,7 +1061,7 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (e.Key == Key.Escape && _full && !Search.IsKeyboardFocusWithin) { ToggleFull(); e.Handled = true; return; }
+        if (e.Key == Key.Escape && _full && !Search.IsKeyboardFocusWithin) { if (_screen.Cover) ToggleFull(); else RestoreWindow(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.F) { ShowBar(true); Search.Focus(); Search.SelectAll(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.B) { Sidebar_Click(null, null); e.Handled = true; return; }
         if (e.Key == Key.F5) { _lib.Rescan(); e.Handled = true; return; }
