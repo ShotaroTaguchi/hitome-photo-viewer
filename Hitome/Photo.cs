@@ -39,6 +39,9 @@ public sealed class Photo(string path, long size, long mtimeUtc, bool cloud)
         HasMeta = HasMeta, W = W, H = H, Orientation = Orientation, Taken = Taken,
     };
 
+    /// <summary>フォルダの名前が変わった後の、同じ写真。</summary>
+    public Photo Moved(string from, string to) => Library.IsUnder(Path, from) ? At(new(to + Path[from.Length..], Size, MtimeUtc, Cloud)) : this;
+
     public Photo With(int w, int h, byte orientation, long? taken) => new(Path, Size, MtimeUtc, Cloud)
     {
         HasMeta = true, W = w, H = h, Orientation = orientation, Taken = taken ?? Taken,

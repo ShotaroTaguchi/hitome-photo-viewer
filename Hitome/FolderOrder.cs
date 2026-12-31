@@ -84,6 +84,26 @@ public partial class MainWindow
         return true;
     }
 
+    /// <summary>
+    /// フォルダの名前が変わった。位置、中の順番、表示・非表示、開閉、選択を引き継ぐ。
+    /// 写真の場所もすぐ書き換えるので、調べ直すのを待たずに新しい名前で出る。
+    /// </summary>
+    void OnRenamed(string from, string to)
+    {
+        if (!_all.Any(p => Library.IsUnder(p.Path, from))) return; // 写真のないフォルダか、もう引き継いだもの
+        string Map(string path) => Library.IsUnder(path, from) ? to + path[from.Length..] : path;
+        _rules.Rename(from, to);
+        _orders.Rename(from, to);
+        foreach (var before in _orderUndo) FolderOrders.Rename(before, from, to);
+        var open = _expanded.Select(Map).ToArray();
+        _expanded.Clear();
+        _expanded.UnionWith(open);
+        if (_s.Folder != null) _s.Folder = Map(_s.Folder);
+        if (_viewPath != null) _viewPath = Map(_viewPath);
+        _s.Save();
+        OnLibrary(_all.Select(p => p.Moved(from, to)).ToArray());
+    }
+
     void ResetAllOrders() => ChangeOrder(() => _orders.Restore([]));
 
     /// <summary>Alt+↑↓ なら、選んでいるフォルダを1つ動かす。</summary>
@@ -158,6 +178,7 @@ public partial class MainWindow
     void FolderArea_Up(object sender, MouseButtonEventArgs e)
     {
         if (_drag is not { } d) return;
+        if (d.Moving) { FolderList.UpdateLayout(); PlaceDrop(); } // つかんでいる間に一覧が変わっていても、見えている線の場所に入れる
         EndDrag();
         if (d.Moving)
         {

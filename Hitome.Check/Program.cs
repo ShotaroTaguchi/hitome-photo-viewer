@@ -60,6 +60,7 @@ static class Program
         else if (part == "wall") WallMenu(photos);
         else if (part == "side") SideTab(photos);
         else if (part == "order") Order(photos);
+        else if (part == "rename") Rename(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -446,6 +447,94 @@ static class Program
         SendMouse(w, 600, 400); Pump(900);
         SendMouse(w, 2, 400); Pump(400);
         Check("左端の入力でフォルダ一覧が出る", w.SideShown && !w.BarShown);
+        w.Close();
+    }
+
+    /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>
+    static void Rename(string photos)
+    {
+        Console.WriteLine("-- フォルダ名の変更");
+        var root = Path.Combine(_work, "rename");
+        if (Directory.Exists(root)) Directory.Delete(root, true); // この確認で作ったコピーだけが入っている
+        var src = Directory.GetFiles(Path.Combine(photos, "テスト", "回転"), "*.jpg");
+        string At(string p) => Path.Combine(root, p);
+        void Put(string dir, params int[] n) { Directory.CreateDirectory(At(dir)); foreach (int i in n) { var to = Path.Combine(At(dir), $"{i}.jpg"); File.Copy(src[i % 8], to); File.SetLastWriteTimeUtc(to, new DateTime(2024, 1, 1).AddHours(i)); } }
+        Put(@"A\x", 1); Put(@"A\y", 2); Put(@"A\z", 3); Put("B", 4, 5); Put("C", 6); Put("D", 7); Put("E", 8); Put("F", 8);
+        // 起動直後に追加しても、探し終わるまで「読み込み中」のまま
+        int early = 0;
+        for (int i = 0; i < 12; i++)
+        {
+            var x = Open();
+            if (i % 3 > 0) Pump(i); else Thread.Sleep(80); // 混んでいて、起動直後の知らせが遅れて届く状況
+            x.AddRoots([root]);
+            Until(() => !x.Busy, 20000);
+            if (x.LibraryCount != 9) early++;
+            Until(() => x.LibraryCount == 9, 20000); Until(() => !x.Busy, 20000);
+            x.Close(); Pump(50);
+            File.Delete(Path.Combine(Settings.DataDir, "settings.json"));
+            File.Delete(Path.Combine(Settings.DataDir, "index.bin"));
+        }
+        Check("探している途中で、終わったことにならない", early == 0, $"{early} / 12");
+        var w = Open();
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == At(p));
+        string Now() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().First(r => r.IsRoot).Children.Select(r => r.Name + (r.Check == true ? "" : r.Check == null ? "△" : "×")));
+        string Kids(string p) => string.Join(" ", Row(p).Children.Select(r => r.Name + (r.Check == true ? "" : "×")));
+        void Scanned() { Pump(300); Until(() => !w.Busy, 20000); }
+        // 名前の変更は、調べ直しを待たずに出る。そのあと調べ直しても変わらないこと
+        bool Becomes(string want, string? inner = null, string? kids = null)
+        {
+            bool ok = Until(() => Now() == want, 15000);
+            Pump(2200); Scanned();
+            return ok && Now() == want && (inner == null || Kids(inner) == kids);
+        }
+        w.AddRoots([root]); Until(() => w.LibraryCount == 9, 20000); Scanned();
+        w.GoToFolder(At(@"A\x"));
+        w.MoveFolder(At("D"), 0); w.MoveFolder(At("A"), 2);
+        w.MoveFolder(At(@"A\z"), 0);
+        w.SetFolderVisible(Row("B"), false); w.SetFolderVisible(Row(@"A\y"), false);
+        Check("用意", Now() == "D B× A△ C E F" && Kids("A") == "z x y×", $"{Now()} / {Kids("A")}");
+
+        // 開いている間
+        Directory.Move(At("A"), At("旅行"));
+        Check("開いている間: 位置、中の順番、非表示を引き継ぐ", Becomes("D B× 旅行△ C E F", "旅行", "z x y×"), $"{Now()} / {Kids("旅行")}");
+        Check("開いている間: 選択と開閉も引き継ぐ", (w.FolderList.SelectedItem as FolderRow)?.Path == At(@"旅行\x") && w.Photos.Items.Count == 1, (w.FolderList.SelectedItem as FolderRow)?.Path);
+        int shown = w.LibraryCount, most = 0;
+        w.FolderList.SelectedIndex = 0; Pump(100);
+        int all = w.Photos.Items.Count;
+        Directory.Move(At("B"), At("Z"));
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 4000) { most = Math.Max(most, w.Photos.Items.Count); Pump(15); }
+        Check("非表示のフォルダが、途中で一瞬も出ない", most == all && Now() == "D Z× 旅行△ C E F" && w.LibraryCount == shown, $"{all} → {most} / {Now()}");
+        w.OpenViewer(w.Photos.IndexOf(At(@"C\6.jpg"))); Until(() => w.View.ScreenReady);
+        Directory.Move(At("C"), At("C2"));
+        Check("1枚表示中の写真も、そのまま見られる", Becomes("D Z× 旅行△ C2 E F") && w.ViewerOpen && w.ViewName.Text.Contains("6.jpg") && Until(() => w.View.ScreenReady, 5000) && w.Photos.IndexOf(At(@"C2\6.jpg")) >= 0, w.ViewName.Text);
+        w.CloseViewer();
+        Directory.Move(At("D"), At("tmp")); Pump(100); Directory.Move(At("C2"), At("D")); Pump(100); Directory.Move(At("tmp"), At("C2"));
+        Check("2つの名前を入れ替えても、取り違えない", Becomes("C2 Z× 旅行△ D E F") && Row("D").Count == 1 && w.LibraryCount == shown, Now());
+        Directory.Move(At("E"), At("e"));
+        Check("大文字と小文字だけの変更", Becomes("C2 Z× 旅行△ D e F"), Now());
+        var keys = new byte[256]; keys[0x11] = keys[0xA2] = 0x80;
+        SetKeyboardState(keys); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); Pump(100);
+        Check("名前が変わった後でも、Ctrl+Zで戻せる", Kids("旅行") == "x y× z" && Now() == "C2 Z× 旅行△ D e F", $"{Now()} / {Kids("旅行")}");
+        w.MoveFolder(At(@"旅行\z"), 0);
+        w.Close(); Pump(300);
+        Check("保存される", Settings.Load() is { } s && s.FolderOrder.ContainsKey(At("旅行")) && !s.FolderOrder.ContainsKey(At("A")) && s.FolderRules.ContainsKey(At("Z")) && !s.FolderRules.ContainsKey(At("B")));
+
+        // 閉じている間
+        Directory.Move(At("旅行"), At("travel")); Directory.Move(At("Z"), At("B"));
+        w = Open(); Scanned();
+        Check("閉じている間: 2つ変わっていても引き継ぐ", Becomes("C2 B× travel△ D e F") && w.LibraryCount == shown, Now());
+        w.GoToFolder(At(@"travel\x"));
+        Check("閉じている間: 中の順番と非表示も引き継ぐ", Kids("travel") == "z x y×", Kids("travel"));
+        w.FolderList.SelectedIndex = 0; w.Close(); Pump(300);
+        Directory.Move(At("e"), At("G")); Directory.Move(At("F"), At("H")); // 中身が同じ2つなので、どちらがどちらか決まらない
+        Directory.Move(At("B"), At("B9")); Put("B9", 11);                  // 写真も増えている
+        w = Open(); Scanned();
+        Check("はっきりしないときは、新しいフォルダとして一番下へ", Becomes("C2 travel△ D B9 G H"), Now());
+        w.Close(); Pump(300);
+        Directory.Move(At("C2"), At(@"D\C2"));
+        w = Open(); Scanned();
+        Check("別の親へ移したものは引き継がない", Becomes("travel△ D B9 G H") && w.LibraryCount == shown + 1, Now());
         w.Close();
     }
 
@@ -1312,10 +1401,10 @@ static class Program
         Check("戻った後に増えた写真も、自動で出る", Until(() => w.LibraryCount == 6, 8000), w.LibraryCount);
         Until(() => !w.Busy);
 
-        // 選んでいたフォルダの名前が変わる
+        // 選んでいたフォルダがなくなる(別の場所へ移る)
         w.GoToFolder(Path.Combine(a, "sub")); Pump(100);
         int one = w.Photos.Items.Count;
-        Directory.Move(Path.Combine(a, "sub"), Path.Combine(a, "sub2"));
+        Directory.Move(Path.Combine(a, "sub"), Path.Combine(b, "sub2"));
         Check("選んでいたフォルダがなくなったら、全部の表示に戻る", one == 1 && Until(() => w.Photos.Items.Count == 6, 8000), $"{one} → {w.Photos.Items.Count}");
 
         // 絞り込みの解除

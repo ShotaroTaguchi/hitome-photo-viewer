@@ -87,8 +87,9 @@ public partial class MainWindow : Window
         TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
+        _lib.Renamed += (from, to) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnRenamed(from, to));
         _lib.Changed += all => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnLibrary(all));
-        _lib.Status += t => Dispatcher.BeginInvoke(() => OnStatus(t));
+        _lib.Status += t => { int round = _lib.Round; Dispatcher.BeginInvoke(() => { if (t != null || round == _lib.Round) OnStatus(t); }); };
 
         Photos.Opened += OpenViewer;
         Photos.Scrolled += SyncBar;

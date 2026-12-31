@@ -66,6 +66,16 @@ sealed class FolderRules(Dictionary<string, bool> rules)
         _cache.Clear();
     }
 
+    /// <summary>フォルダの名前が変わった。配下の指定も移す。</summary>
+    public void Rename(string from, string to)
+    {
+        var moved = rules.Where(r => Library.IsUnder(r.Key, from)).ToArray();
+        foreach (var (k, _) in moved) rules.Remove(k);
+        Forget(to); // 前に同じ名前だったフォルダの指定は引き継がない
+        foreach (var (k, v) in moved) rules[to + k[from.Length..]] = v;
+        _cache.Clear();
+    }
+
     public void Forget(string dir)
     {
         foreach (var k in rules.Keys.Where(k => Library.IsUnder(k, dir)).ToArray()) rules.Remove(k);
@@ -109,6 +119,20 @@ sealed class FolderOrders(Dictionary<string, List<string>> saved)
         saved.Clear();
         foreach (var (k, v) in to) saved[k] = v;
         _ranks.Clear();
+    }
+
+    /// <summary>フォルダの名前が変わった。位置と、その中で付けた順番を移す。</summary>
+    public void Rename(string from, string to) { Rename(saved, from, to); _ranks.Clear(); }
+    public static void Rename(Dictionary<string, List<string>> all, string from, string to)
+    {
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        var moved = all.Where(o => o.Key.Length > 0 && Library.IsUnder(o.Key, from)).ToArray();
+        foreach (var (k, _) in moved) all.Remove(k);
+        foreach (var k in all.Keys.Where(k => k.Length > 0 && Library.IsUnder(k, to)).ToArray()) all.Remove(k); // 前に同じ名前だったフォルダの分
+        foreach (var (k, v) in moved) all[to + k[from.Length..]] = v;
+        string old = Path.GetFileName(from), now = Path.GetFileName(to);
+        if (all.Keys.FirstOrDefault(k => Same(k, Key(Path.GetDirectoryName(from)))) is { } up)
+            all[up] = all[up].Where(n => Same(n, old) || !Same(n, now)).Select(n => Same(n, old) ? now : n).ToList();
     }
 
     /// <summary>登録したフォルダを、付けた順に並べる。付けていなければ追加した順。</summary>
