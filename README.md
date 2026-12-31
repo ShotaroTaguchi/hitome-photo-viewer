@@ -2,10 +2,14 @@
 
 深い階層に散らばった写真を、まとめて一覧できるWindows用の軽量ビューアです。
 
+![一覧](docs/list.jpg)
+![1枚表示](docs/photo.jpg)
+
 ## 使い方
 
-1. [.NET 10 デスクトップ ランタイム（x64）](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0) を入れる
-2. `Hitome.exe` を開き、写真の入ったフォルダをドロップする
+1. [最新版の `Hitome.exe`](https://github.com/ShotaroTaguchi/hitome-photo-viewer/releases/latest) をダウンロードする
+2. [.NET 10 デスクトップ ランタイム（x64）](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0) を入れる
+3. `Hitome.exe` を開き、写真の入ったフォルダをドロップする
 
 警告が出たら「詳細情報」→「実行」で開けます。メニューは、マウスを画面の上端に寄せると出ます。
 
@@ -32,3 +36,10 @@ JPEG、PNG、TIFF、BMP、GIF、WebP。HEIC、AVIF、JPEG XL はWindowsの拡張
 ```powershell
 dotnet publish Hitome -c Release -o dist
 ```
+
+## ライセンス
+
+ソースコードとアプリは [MIT](LICENSE) です。
+
+`docs/` の画像と、そこに写っている写真はMITの対象外です。無断での転載・加工・再利用はご遠慮ください。
+© Shotaro Taguchi (illuminer). All rights reserved.

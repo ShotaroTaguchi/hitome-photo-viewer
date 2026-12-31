@@ -170,8 +170,15 @@
           </Border>
           <DockPanel Margin="0,12,0,-4">
             <CheckBox x:Name="UpdateOpt" DockPanel.Dock="Right" Margin="0,0,-4,0" Click="UpdateOpt_Click"/>
-            <TextBlock x:Name="UpdateLabel" VerticalAlignment="Center" ToolTip="起動したときに、GitHubで最新版の番号を確かめます"/>
+            <TextBlock Text="新しい版を確認" VerticalAlignment="Center" ToolTip="起動したときに、GitHubで最新版の番号を確かめます"/>
           </DockPanel>
+          <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,8,0,0">
+            <DockPanel Margin="0,0,-8,-8">
+              <Button DockPanel.Dock="Right" Style="{StaticResource Btn}" Height="28" Padding="8,0" FontSize="12" Foreground="{DynamicResource Sub}" Content="不具合を報告" ToolTip="GitHubで報告する (アカウントが必要です)" Click="Report_Click"/>
+              <Button DockPanel.Dock="Right" Style="{StaticResource Btn}" Height="28" Padding="8,0" FontSize="12" Foreground="{DynamicResource Sub}" Content="GitHub" ToolTip="配布ページとソースコード" Click="Home_Click"/>
+              <TextBlock x:Name="AboutText" FontSize="12" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
         </StackPanel>
       </Border>
     </Popup>

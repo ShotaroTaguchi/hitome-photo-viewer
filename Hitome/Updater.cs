@@ -1,11 +1,12 @@
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Hitome;
 
 /// <summary>新しい版。Url が null のときは自動では入れ替えられないので、ダウンロードページを開く。</summary>
-sealed record Release(Version Version, string? Url, string? Sha256);
+sealed record Release(Version Version, string? Url, string? Sha256, string Notes = "");
 
 /// <summary>
 /// GitHubのReleasesで新しい版を確かめ、自分のexeを入れ替える。
@@ -14,7 +15,8 @@ sealed record Release(Version Version, string? Url, string? Sha256);
 static class Updater
 {
     const string Repo = "ShotaroTaguchi/hitome-photo-viewer";
-    public const string Page = $"https://github.com/{Repo}/releases/latest";
+    public const string Home = $"https://github.com/{Repo}";
+    public const string Page = $"{Home}/releases/latest";
     const string Asset = "Hitome.exe";
 
     static readonly HttpClient Http = Client();
@@ -39,12 +41,29 @@ static class Updater
     {
         using var doc = JsonDocument.Parse(json);
         if (!Version.TryParse(doc.RootElement.GetProperty("tag_name").GetString()?.TrimStart('v'), out var v) || (v = Three(v)) <= current) return null;
+        var notes = doc.RootElement.TryGetProperty("body", out var b) ? Summary(b.GetString() ?? "") : "";
         foreach (var a in doc.RootElement.GetProperty("assets").EnumerateArray())
             if (a.GetProperty("name").GetString() == Asset
                 && a.GetProperty("browser_download_url").GetString() is { } url && url.StartsWith($"https://github.com/{Repo}/releases/download/", StringComparison.Ordinal)
                 && a.TryGetProperty("digest", out var d) && d.GetString() is { } sha && sha.StartsWith("sha256:", StringComparison.Ordinal))
-                return new(v, url, sha[7..]);
-        return new(v, null, null);
+                return new(v, url, sha[7..], notes);
+        return new(v, null, null, notes);
+    }
+
+    /// <summary>説明文のうち、変わったことの部分。「---」より下は、初めての人向けの入れ方なので省く。</summary>
+    internal static string Summary(string body)
+    {
+        var lines = new List<string>();
+        foreach (var raw in body.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var t = raw.Trim();
+            if (t.StartsWith("---", StringComparison.Ordinal)) break;
+            if (t.Length == 0) continue;
+            t = Regex.Replace(t, @"\[([^\]]*)\]\([^)]*\)", "$1").Replace("**", "").Replace("`", ""); // リンクや強調の記号を外す
+            t = Regex.Replace(t, @"^#+\s*", "");
+            lines.Add(Regex.Replace(t, @"^[-*]\s+", "・"));
+        }
+        return string.Join("\n", lines.Count > 8 ? lines.Take(8).Append("…") : lines);
     }
 
     public static async Task<byte[]> Download(Release r)
