@@ -254,7 +254,7 @@ public partial class MainWindow : Window
     {
         _release = r;
         FitToolbar();
-        UpdateBtn.ToolTip = r.Url == null ? "ダウンロードページを開く" : "Hitomeを再起動して更新する";
+        UpdateBtn.ToolTip = (r.Notes.Length > 0 ? r.Notes + "\n\n" : "") + (r.Url == null ? "ダウンロードページを開く" : "Hitomeを再起動して更新する");
         if (!ViewerOpen) Toast((null, "新しいバージョンがあります"), ("上端", "メニューから更新"));
     }
 
@@ -284,6 +284,15 @@ public partial class MainWindow : Window
             // 新しい方を開けなければ、前の版に戻して開き直す
             Try(() => { Updater.Undo(exe); Process.Start(exe)?.Dispose(); });
         }
+    }
+
+    void Home_Click(object sender, RoutedEventArgs e) { Look.IsOpen = false; Launch(Updater.Home); }
+
+    /// <summary>版とWindowsの番号だけを書き入れておく。送るかどうかは、開いたページで本人が決める。</summary>
+    void Report_Click(object sender, RoutedEventArgs e)
+    {
+        Look.IsOpen = false;
+        Launch($"{Updater.Home}/issues/new?body={Uri.EscapeDataString($"何をしたとき:\n\n何が起きた:\n\nHitome {Updater.Current} / Windows {Environment.OSVersion.Version}")}");
     }
 
     void UpdateOpt_Click(object sender, RoutedEventArgs e)
@@ -357,7 +366,7 @@ public partial class MainWindow : Window
         (_s.Theme switch { ThemeChoice.Light => LightOpt, ThemeChoice.Auto => AutoOpt, _ => DarkOpt }).IsChecked = true;
         SyncSize();
         UpdateOpt.IsChecked = _s.CheckUpdates;
-        UpdateLabel.Text = $"新しい版を確認 (今は {Updater.Current})";
+        AboutText.Text = $"Hitome {Updater.Current}";
         Look.Closed -= LookClosed;
         Look.Closed += LookClosed;
         Look.PlacementTarget = at == PlacementMode.Bottom ? LookBtn : Photos;

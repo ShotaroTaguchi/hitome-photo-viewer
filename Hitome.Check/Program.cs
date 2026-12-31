@@ -1,5 +1,6 @@
 // 動作確認用。テスト写真を作り、画面外に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
 //   Hitome.Check <作業フォルダ> samples|decode|browse|large
+//   Hitome.Check <作業フォルダ> shots <写真フォルダ> <出力先>  READMEの画像を撮る。1枚表示は、名前順で最初の写真
 // samples を先に1回実行しておけば、残りは同時に実行できる。
 using System.Diagnostics;
 using System.Windows;
@@ -47,7 +48,8 @@ static class Program
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Hitome;component/Theme.xaml", UriKind.Relative) });
         app.DispatcherUnhandledException += (_, e) => { Check("例外なし", false, e.Exception); e.Handled = true; };
 
-        if (part == "decode") Decoding(photos);
+        if (part == "shots") Shots(args[2], args[3]);
+        else if (part == "decode") Decoding(photos);
         else if (part == "browse") Browse(photos);
         else if (part == "zoom") Zoom(photos);
         else if (part == "keep") KeepZoom(args[0]);
@@ -875,6 +877,7 @@ static class Program
         Check("同じ版や古い版では出さない", Updater.Parse(Json("v1.11.0"), now) == null && Updater.Parse(Json("v1.11"), now) == null && Updater.Parse(Json("v1.9.0"), now) == null && Updater.Parse(Json("beta"), now) == null);
         Check("別の場所のファイルや、照合できないものは自動で入れない", new[] { Json("v1.12.0", url: "https://example.com/Hitome.exe"), Json("v1.12.0", digest: "null"), Json("v1.12.0", name: "Hitome-net12.exe") }
             .All(j => Updater.Parse(j, now) is { Url: null }));
+        Check("変わったことだけを読みやすく出す", Updater.Summary("## 変更\r\n\r\n- **回転**に対応 ([#9](https://x.y/9))\r\n* `E` を修正\r\n\r\n---\r\n1. 入れ方") == "変更\n・回転に対応 (#9)\n・E を修正", Updater.Summary("- a\n---\nb"));
         Check("ハッシュ値の照合", Updater.Matches([1, 2, 3], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81") && !Updater.Matches([1, 2, 4], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
 
         var dir = Path.Combine(_work, "update");
@@ -897,9 +900,9 @@ static class Program
         w.ShowBar(true, false);
         Check("ふだんはボタンを出さない", !w.UpdateBtn.IsVisible);
         MoveMouse(w, 600, 0); Pump(300); // バーを出したままにする
-        w.OfferUpdate(new(new(1, 12, 0), at, "ab"));
+        w.OfferUpdate(new(new(99, 1, 0), at, "ab", "・写真の回転に対応"));
         Shot(w, "60-update");
-        Check("更新ボタンが出る", w.UpdateBtn.IsVisible && (string)w.UpdateBtn.Content == "1.12に更新", w.UpdateBtn.Content);
+        Check("更新ボタンが出る", w.UpdateBtn.IsVisible && (string)w.UpdateBtn.Content == "99.1に更新" && ((string)w.UpdateBtn.ToolTip).StartsWith("・写真の回転に対応\n"), w.UpdateBtn.Content);
         w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(400);
         var c = (FrameworkElement)w.Look.Child;
         var r = new RenderTargetBitmap((int)(c.ActualWidth * 2), (int)(c.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
@@ -911,6 +914,24 @@ static class Program
         Shot(w, "62-update-narrow");
         Check("狭い窓でも、更新ボタンと検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.UpdateBtn.TranslatePoint(new(w.UpdateBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
         w.Close();
+    }
+
+    /// <summary>READMEに載せる画像。</summary>
+    static void Shots(string photos, string to)
+    {
+        var w = Open();
+        w.Width = 1280; w.Height = 800;
+        w.AddRoots([photos]);
+        Until(() => !w.Busy, 60000);
+        w.SetView(SortMode.Name, GroupMode.None);
+        w.Photos.RowHeight = 220; w.UpdateLayout(); Pump(1500);
+        Shot(w, "readme-list");
+        w.OpenViewer(0);
+        Until(() => w.View.ScreenReady); Pump(500);
+        Shot(w, "readme-photo");
+        w.Close();
+        Directory.CreateDirectory(to);
+        foreach (var n in new[] { "list", "photo" }) File.Copy(Path.Combine(_work, $"readme-{n}.png"), Path.Combine(to, n + ".png"), true);
     }
 
     static void Large(string root)

@@ -40,6 +40,10 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
     <Setter Property="FontFamily" Value="{StaticResource Ui}"/>
     <Setter Property="Padding" Value="8,4"/>
+    <Setter Property="MaxWidth" Value="420"/>
+    <Style.Resources>
+      <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    </Style.Resources>
   </Style>
 
   <!-- 写真の上に浮かべる操作部。写真が明るくても暗くても読める -->
