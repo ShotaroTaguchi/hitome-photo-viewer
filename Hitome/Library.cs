@@ -131,6 +131,10 @@ sealed class Library : IDisposable
         }
     }
 
+    /// <summary>名前が変わったのはフォルダか。続けて変えると、知らせが届くころには新しい名前もないことがあるので、元の名前の下に写真があったかも見る。</summary>
+    bool WasFolder(string from, string to) => Directory.Exists(to)
+        || (!File.Exists(to) && _known.Values.Any(p => p.Path.Length > from.Length && IsUnder(p.Path, from)));
+
     /// <summary>閉じている間などに名前が変わったフォルダを探す。同じ親の中で、消えたものと増えたものの写真がすべて同じで、組み合わせが1つに決まるときだけ。</summary>
     static List<(string From, string To)> FindRenames(string[] roots, ICollection<Photo> before, Dictionary<string, Photo> now)
     {
@@ -339,10 +343,11 @@ sealed class Library : IDisposable
                     void On(object s, FileSystemEventArgs e)
                     {
                         if (IsUnder(e.FullPath, Settings.DataDir)) return;
-                        if (e is RenamedEventArgs { OldFullPath: { } old } && Directory.Exists(e.FullPath)) Rename(old, e.FullPath);
+                        bool renamed = e is RenamedEventArgs { OldFullPath: { } old } && WasFolder(old, e.FullPath);
+                        if (renamed) Rename(((RenamedEventArgs)e).OldFullPath, e.FullPath);
                         bool folderEvent = e.ChangeType != WatcherChangeTypes.Changed && !Path.HasExtension(e.FullPath);
-                        if (folderEvent || Imaging.IsPhoto(e.FullPath)
-                            || (e is RenamedEventArgs n && (Imaging.IsPhoto(n.OldFullPath) || Directory.Exists(n.FullPath)))
+                        if (renamed || folderEvent || Imaging.IsPhoto(e.FullPath)
+                            || (e is RenamedEventArgs n && Imaging.IsPhoto(n.OldFullPath))
                             || (e.ChangeType is WatcherChangeTypes.Deleted or WatcherChangeTypes.Created && !File.Exists(e.FullPath)))
                             RescanSoon();
                     }

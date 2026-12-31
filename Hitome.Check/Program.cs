@@ -512,6 +512,20 @@ static class Program
         w.CloseViewer();
         Directory.Move(At("D"), At("tmp")); Pump(100); Directory.Move(At("C2"), At("D")); Pump(100); Directory.Move(At("tmp"), At("C2"));
         Check("2つの名前を入れ替えても、取り違えない", Becomes("C2 Z× 旅行△ D E F") && Row("D").Count == 1 && w.LibraryCount == shown, Now());
+        // 混んでいると知らせが遅れて届き、そのころには途中の名前はもうない
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var library = typeof(MainWindow).GetField("_lib", hidden)!.GetValue(w)!;
+        void Late(Action moves)
+        {
+            lock (library.GetType().GetField("_publish", hidden)!.GetValue(library)!) { Directory.Move(At("E"), At("E2")); Thread.Sleep(200); moves(); }
+            Until(() => Now().Contains("E2"), 5000);
+            Directory.Move(At("E2"), At("E"));
+        }
+        void Swap() { Directory.Move(At("D"), At("tmp")); Directory.Move(At("C2"), At("D")); Directory.Move(At("tmp"), At("C2")); }
+        Late(Swap);
+        Check("知らせが遅れても、入れ替えを取り違えない", Becomes("D Z× 旅行△ C2 E F") && w.LibraryCount == shown, Now());
+        Late(() => { Swap(); Swap(); Swap(); });
+        Check("続けて入れ替えて、知らせが遅れても同じ", Becomes("C2 Z× 旅行△ D E F") && w.LibraryCount == shown, Now());
         Directory.Move(At("E"), At("e"));
         Check("大文字と小文字だけの変更", Becomes("C2 Z× 旅行△ D e F"), Now());
         var keys = new byte[256]; keys[0x11] = keys[0xA2] = 0x80;
