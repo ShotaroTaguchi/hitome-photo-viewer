@@ -1273,7 +1273,7 @@ static class Program
         Shot(w, "59-updated");
         w.ShowBar(false, false); MoveMouse(w, 600, 0); Pump(200);
         Check("お知らせの裏では、バーを出さない", !w.BarShown);
-        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "59-updated-small");
+        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "59-updated-small"); Check("小さい窓でも、更新内容を最後まで送れてOKが見える", w.ChangeScroll.ScrollableHeight > 0 && w.ChangeScroll.ActualHeight > 80 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip((FrameworkElement)w.Updated.Children[0]) == null, $"{w.ChangeScroll.ActualHeight:0} / 残り {w.ChangeScroll.ScrollableHeight:0}");
         w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
         Check("Escでも閉じる", !w.Updated.IsVisible);
         w.Close();

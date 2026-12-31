@@ -59,9 +59,9 @@
             <Ellipse x:Name="LookDot" Width="8" Height="8" Fill="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,20" IsHitTestVisible="False" Visibility="Collapsed"/>
           </Grid>
           <Slider x:Name="SizeSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="写真の大きさ (Ctrl+ホイール)" Focusable="False" IsMoveToPointEnabled="True"/>
-          <Button x:Name="GridInfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
-          <Button x:Name="GridExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="GridExif_Click" Margin="4,0,0,0"/>
-          <Button x:Name="TileBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xECA5;" ToolTip="正方形タイルで敷き詰める (T)" Click="Tile_Click" Margin="4,0,0,0"/>
+          <Button x:Name="GridInfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="情報パネルを表示 (I)" Click="Info_Click" Margin="4,0,0,0"/>
+          <Button x:Name="GridExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifオーバーレイを表示 (E)" Click="GridExif_Click" Margin="4,0,0,0"/>
+          <Button x:Name="TileBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xECA5;" ToolTip="タイル表示 (T)" Click="Tile_Click" Margin="4,0,0,0"/>
           <Button x:Name="ViewBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Click="ViewMenu_Click" Margin="8,0,0,0">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE8CB;" FontFamily="{StaticResource Icons}" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -141,8 +141,8 @@
               <Ellipse x:Name="ViewLookDot" Width="8" Height="8" Fill="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,20" IsHitTestVisible="False" Visibility="Collapsed"/>
             </Grid>
             <Slider x:Name="ZoomSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="拡大 (ホイール)。左端で全体表示" Focusable="False" IsMoveToPointEnabled="True"/>
-            <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
-            <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="Exif_Click" Margin="4,0,0,0"/>
+            <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="情報パネルを表示 (I)" Click="Info_Click" Margin="4,0,0,0"/>
+            <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifオーバーレイを表示 (E)" Click="Exif_Click" Margin="4,0,0,0"/>
             <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click"/>
             <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click" Margin="8,0,0,0"/>
             <TextBlock x:Name="ViewName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" VerticalAlignment="Center" Margin="8,0,0,3"/>
@@ -159,14 +159,14 @@
 
     <!-- 更新して初めて開いたときに、変わったことを見せる -->
     <Grid x:Name="Updated" Background="#99000000" Visibility="Collapsed">
-      <Border Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="24,20,24,20" Width="420" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <Border Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="28,24,28,20" MaxWidth="640" MaxHeight="800" Margin="24" VerticalAlignment="Center">
         <DockPanel>
-          <TextBlock x:Name="UpdatedText" DockPanel.Dock="Top" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+          <TextBlock x:Name="UpdatedText" DockPanel.Dock="Top" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
           <DockPanel DockPanel.Dock="Bottom" Margin="-12,16,0,0" LastChildFill="False">
             <Button DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" Width="96" Content="OK" Click="Updated_Close"/>
             <Button Style="{StaticResource Btn}" Foreground="{DynamicResource Sub}" Content="これまでの変更" ToolTip="GitHubで表示" Click="Changes_Click"/>
           </DockPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ChangeList"/></ScrollViewer>
+          <ScrollViewer x:Name="ChangeScroll" VerticalScrollBarVisibility="Auto" Margin="0,0,-16,0"><StackPanel x:Name="ChangeList" Margin="0,0,16,0"/></ScrollViewer>
         </DockPanel>
       </Border>
     </Grid>

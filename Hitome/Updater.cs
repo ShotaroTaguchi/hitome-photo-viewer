@@ -24,7 +24,7 @@ static class Updater
         get
         {
             using var r = new StreamReader(typeof(Updater).Assembly.GetManifestResourceStream("CHANGES.md")!);
-            return Summary(r.ReadToEnd());
+            return r.ReadToEnd();
         }
     }
     const string Asset = "Hitome.exe";

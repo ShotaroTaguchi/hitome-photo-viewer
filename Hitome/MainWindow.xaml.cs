@@ -272,21 +272,38 @@ public partial class MainWindow : Window
         if (Updater.Raised(_s.LastVersion, Updater.Current))
         {
             UpdatedText.Text = $"{Updater.Short(Updater.Current)}に更新しました";
-            ChangeList.Children.Clear();
-            foreach (var line in Updater.Changes.Split('\n'))
-            {
-                var row = new DockPanel { Margin = new(0, 4, 0, 4) }; // 折り返した行も、点の右にそろえる
-                bool dot = line.StartsWith('・');
-                if (dot) row.Children.Add(new TextBlock { Text = "•", Width = 16 });
-                row.Children.Add(new TextBlock { Text = dot ? line[1..] : line, TextWrapping = TextWrapping.Wrap, LineHeight = 20 });
-                ChangeList.Children.Add(row);
-            }
+            ShowChanges(Updater.Changes);
             Updated.Visibility = Visibility.Visible;
         }
         if (_s.LastVersion == Updater.Current.ToString()) return;
         _s.LastVersion = Updater.Current.ToString();
         _s.Save();
     }
+
+    /// <summary>更新内容を並べる。GitHubの説明と同じ文を使うので、見出し・箇条書き・太字だけを読み取る。</summary>
+    void ShowChanges(string text)
+    {
+        ChangeList.Children.Clear();
+        foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var t = raw.Trim();
+            if (t.Length == 0) continue;
+            bool head = t.StartsWith("## ", StringComparison.Ordinal), item = t.StartsWith("- ", StringComparison.Ordinal);
+            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
+            if (head) { line.Text = t[3..]; line.FontSize = 14; line.FontWeight = FontWeights.SemiBold; line.Margin = new(0, 18, 0, 4); line.SetResourceReference(TextBlock.ForegroundProperty, "Accent"); }
+            else
+            {
+                var parts = (item ? t[2..] : t).Split("**"); // 奇数番目が、** で囲まれた太字
+                for (int i = 0; i < parts.Length; i++) line.Inlines.Add(new System.Windows.Documents.Run(parts[i]) { FontWeight = i % 2 == 1 ? FontWeights.SemiBold : FontWeights.Normal });
+            }
+            if (!item) { ChangeList.Children.Add(line); continue; }
+            var row = new DockPanel { Margin = new(0, 4, 0, 4) }; // 折り返した行も、点の右にそろえる
+            row.Children.Add(new TextBlock { Text = "•", Width = 16, LineHeight = 21 });
+            row.Children.Add(line);
+            ChangeList.Children.Add(row);
+        }
+    }
+
     void Updated_Close(object sender, RoutedEventArgs e) => Updated.Visibility = Visibility.Collapsed;
     void Changes_Click(object sender, RoutedEventArgs e)
     {
@@ -769,7 +786,7 @@ public partial class MainWindow : Window
         Side.BorderThickness = new(0, 0, docked ? 0 : 1, 0);
         Side.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
         PinBtn.Content = docked ? "\uE77A" : "\uE718";
-        PinBtn.ToolTip = docked ? "固定を外す (Ctrl+B)。左端にマウスを当てると出ます" : "開いたままにする (Ctrl+B)";
+        PinBtn.ToolTip = docked ? "固定を解除 (Ctrl+B)。左端にマウスを当てると表示されます" : "開いたままにする (Ctrl+B)";
     }
 
     bool SideInUse
@@ -843,7 +860,7 @@ public partial class MainWindow : Window
     void ViewMenu_Click(object sender, RoutedEventArgs e)
     {
         var m = _viewMenu = new ContextMenu { PlacementTarget = ViewBtn, Placement = PlacementMode.Bottom };
-        m.Items.Add(Item("正方形タイル", ToggleTile, "T", _s.Tile));
+        m.Items.Add(Item("タイル表示", ToggleTile, "T", _s.Tile));
         m.Items.Add(new Separator());
         foreach (var (g, t) in GroupNames) m.Items.Add(Item(t, () => { _s.Tile = false; ApplyTile(); SetView(_s.Sort, g); }, on: !_s.Tile && g == _s.Group));
         m.Items.Add(new Separator());
@@ -891,7 +908,7 @@ public partial class MainWindow : Window
     ContextMenu PhotoMenu(Action toggleExif, Func<bool> exifOn)
     {
         var m = new ContextMenu();
-        MenuItem exif = Item("Exifを写真に重ねる", toggleExif, "E"), info = Item("情報パネル", ToggleInfo, "I");
+        MenuItem exif = Item("Exifオーバーレイ", toggleExif, "E"), info = Item("情報パネル", ToggleInfo, "I");
         m.Items.Add(exif);
         m.Items.Add(info);
         m.Items.Add(new Separator());
@@ -1155,7 +1172,7 @@ public partial class MainWindow : Window
         Mark(GridInfoBtn, _s.ShowInfo);
         bool none = _exif is { IsEmpty: true };
         ExifBtn.Opacity = none ? 0.45 : 1;
-        ExifBtn.ToolTip = none ? "Exifがありません" : "Exifを写真に重ねる (E)";
+        ExifBtn.ToolTip = none ? "Exifがありません" : "Exifオーバーレイを表示 (E)";
     }
 
     readonly System.Windows.Threading.DispatcherTimer _toast = new() { Interval = TimeSpan.FromSeconds(2.6) };
@@ -1226,7 +1243,7 @@ public partial class MainWindow : Window
         foreach (var b in new[] { BarPinBtn, ViewPinBtn })
         {
             b.Content = _s.TopBarPinned ? "\uE77A" : "\uE718";
-            b.ToolTip = _s.TopBarPinned ? "固定を外す。上端にマウスを当てると出ます" : "バーを固定";
+            b.ToolTip = _s.TopBarPinned ? "固定を解除。上端にマウスを当てると表示されます" : "バーを固定";
         }
     }
     readonly DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
