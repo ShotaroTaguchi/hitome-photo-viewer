@@ -1,4 +1,4 @@
-// 動作確認用。テスト写真を作り、画面外に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
+// 動作確認用。テスト写真を作り、画面に出ない場所に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
 //   Hitome.Check <作業フォルダ> samples|decode|browse|large
 //   Hitome.Check <作業フォルダ> shots <写真フォルダ> <出力先> [1枚表示にするファイル名]  READMEの画像を撮る
 // samples を先に1回実行しておけば、残りは同時に実行できる。
@@ -38,6 +38,8 @@ static class Program
             Samples.MakeWideGamut(Path.Combine(photos, "テスト", "wide_gamut.jpg"));
             return 0;
         }
+        // 裏のデスクトップでは描画の間隔が乱れるので、動きの途中を測る2つだけは、ふだんのデスクトップの画面外で動かす
+        if (part is not ("zoom" or "safe") && Hidden.Run(args) is { } code) return code;
         var data = Path.Combine(_work, "data-" + part);
         if (Directory.Exists(data)) Directory.Delete(data, true);
         Environment.SetEnvironmentVariable("HITOME_DATA", data);
@@ -236,8 +238,9 @@ static class Program
         Pump(800);
         var bigPhoto = w.Photos.Items.First(p => p.W == 6000);
         double cellPx = w.Photos.ActualWidth / Math.Round(w.Photos.ActualWidth / 420) * VisualTreeHelper.GetDpi(w).DpiScaleX;
-        int px = w.Photos.Loader!.Get(bigPhoto, ThumbSize.Large)?.PixelWidth ?? 0;
-        Check("タイルの大きさに見合う解像度", px == (cellPx > 470 ? 1400 : 640), $"枠 {cellPx:0}px / 画像 {px}px");
+        int px = 0, want = cellPx > 470 ? 1400 : 640;
+        for (int i = 0; i < 50 && px != want; i++) { px = w.Photos.Loader!.Get(bigPhoto, ThumbSize.Large)?.PixelWidth ?? 0; if (px != want) Pump(100); } // ほかの確認と同時に動かすと、読み込みに時間がかかる
+        Check("タイルの大きさに見合う解像度", px == want, $"枠 {cellPx:0}px / 画像 {px}px");
         Check("高精細版の読み込み", new ThumbStore().Load(bigPhoto, ThumbSize.Large).PixelWidth == 1400);
         w.Photos.RowHeight = 200;
         Key(w, System.Windows.Input.Key.Escape);
@@ -768,7 +771,7 @@ static class Program
         double Top() => w.Photos.TranslatePoint(new(0, 0), (UIElement)w.Content).Y;
         w.UpdateLayout();
         Check("通常の窓でもメニューは隠れていて、写真が上端から並ぶ", !w.TopBar.IsVisible && Top() < 1);
-        MoveMouse(w, 600, 300); MoveMouse(w, 600, 6); Pump(300);
+        MoveMouse(w, 600, 300); MoveMouse(w, 600, 6); Pump(300); Until(() => w.BarShift.Y == 0, 3000);
         Check("通常: 上端に寄せると出る", w.BarShown && Top() < 1 && w.BarShift.Y == 0);
         Shot(w, "35-bar");
         MoveMouse(w, 600, 300); Pump(900);
@@ -1283,7 +1286,8 @@ static class Program
         Check("次に開いたときは出さない", !w.Updated.IsVisible);
         w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
         PanelShot(w, "61-panel-check");
-        Check("パレットに確認のボタンがある", (string)w.CheckBtn.Content == "更新を確認", w.CheckBtn.Content);
+        w.UpdateOpt.IsChecked = false; Pump(100); PanelShot(w, "61-panel-off"); w.UpdateOpt.IsChecked = true;
+        Check("パレットに確認のボタンがある", (string)w.CheckBtn.Content == "今すぐ確認", w.CheckBtn.Content);
         w.Look.IsOpen = false; Pump(300);
         w.ShowBar(true, false);
         Check("ふだんは点を付けない", !w.LookDot.IsVisible);
