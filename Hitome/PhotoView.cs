@@ -28,6 +28,8 @@ sealed class PhotoView : FrameworkElement
 
     public ThumbLoader? Loader { get; set; }
     public string? Error { get; private set; }
+    /// <summary>オンラインのみの写真を取り寄せていて、まだ何も見せられない。</summary>
+    public bool Fetching => _photo is { Cloud: true } && Shown == null && Error == null;
     public event Action? Changed;
     /// <summary>写真の位置が動いた(拡大・移動の1コマごと)。</summary>
     public event Action? Moved;
@@ -106,6 +108,7 @@ sealed class PhotoView : FrameworkElement
         _photo = _next = _prev = null;
         _full = _pendingFull = _screen = _thumb = null;
         _keep = null;
+        _armed = false;
         _fulls.Clear();
         _cache.Clear();
         InvalidateVisual();
@@ -134,7 +137,7 @@ sealed class PhotoView : FrameworkElement
         var b = await task;
         if (b == null) _cache.Remove(key); // 次に開いたとき再試行
         if (!show || _photo?.Path != p.Path) return;
-        _screen = b;
+        Swap(() => _screen = b);
         if (b == null) Error = "この写真は表示できません" + (error == null ? "" : "\n" + error);
         if (_fit && !_animating) ResetFit();
         else if (!_fit) LoadFull();
@@ -152,10 +155,22 @@ sealed class PhotoView : FrameworkElement
             if (_photo?.Path != p.Path || _fit) return;
             // 動いている最中に大きな画像へ差し替えると引っかかるので、止まってから替える
             if (_animating) _pendingFull = b;
-            else { _full = b; InvalidateVisual(); }
+            else { Swap(() => _full = b); InvalidateVisual(); }
         }
         // 次の写真も原寸で用意して、切り替えた瞬間からくっきり見えるようにする
         if (_next is { Cloud: false } n && !_fit) _ = FullOf(n);
+    }
+
+    /// <summary>寸法がまだ分からない写真は、表示中の画像を基準にしている。差し替えても見た目の大きさが跳ばないようにする。</summary>
+    void Swap(Action set)
+    {
+        double was = ImageSize.Width;
+        bool had = Shown != null;
+        set();
+        double r = was / ImageSize.Width;
+        if (_fit || !had || Shown == null || Math.Abs(r - 1) < 1e-9) return;
+        _scale *= r; _toScale *= r;
+        if (_keep is { } k) _keep = (k.Scale * r, k.Center);
     }
 
     Task<BitmapSource?> FullOf(Photo p) => _fulls.TryGetValue(p.Key, out var t) ? t : _fulls[p.Key] = DecodeFull(p);
@@ -165,7 +180,7 @@ sealed class PhotoView : FrameworkElement
         await _decoding.WaitAsync();
         try
         {
-            if (p.Path != _photo?.Path && p.Path != _next?.Path) return null; // 通り過ぎた写真は読まない
+            if (p.Path != _photo?.Path && p.Path != _next?.Path) { _fulls.Remove(p.Key); return null; } // 通り過ぎた写真は読まない。戻ってきたら読み直す
             return await Task.Run(() => { try { return (BitmapSource?)Imaging.Load(p, 0, 0); } catch { return null; } });
         }
         finally { _decoding.Release(); }
@@ -175,13 +190,14 @@ sealed class PhotoView : FrameworkElement
     void Restore()
     {
         if (_keep is not { } keep) return;
+        if (_photo != null && _fulls.TryGetValue(_photo.Key, out var t) && t.IsCompletedSuccessfully) _full = t.Result;
         double fit = FitScale;
         _scale = _toScale = Math.Clamp(keep.Scale, fit, Math.Max(8, fit));
         _toCenter = keep.Center;
         Clamp(); // この写真に収まらない分だけ寄せる。覚えている値は変えないので、次の写真では元の位置に戻る
         _center = _toCenter;
         _fit = _scale <= fit * 1.001;
-        if (!_fit && _photo != null && _fulls.TryGetValue(_photo.Key, out var t) && t.IsCompletedSuccessfully) _full = t.Result;
+        if (_fit) _full = null;
     }
 
     void ResetFit()
@@ -246,7 +262,15 @@ sealed class PhotoView : FrameworkElement
         Clamp();
         _fit = scale <= fit * 1.001;
         _keep = _fit ? null : (_toScale, _toCenter);
-        if (!_fit) LoadFull(); else { _full = _pendingFull = null; _fulls.Clear(); }
+        if (!_fit) LoadFull(); else
+        {
+            _full = _pendingFull = null;
+            _fulls.Clear();
+            // 寸法の分からない写真では、原寸を手放すと基準の大きさが変わる
+            fit = FitScale;
+            _scale *= fit / _toScale;
+            _toScale = fit;
+        }
         if (!_animating) { _animating = true; _lastFrame = TimeSpan.Zero; CompositionTarget.Rendering += Animate; }
         Changed?.Invoke();
     }
@@ -281,7 +305,7 @@ sealed class PhotoView : FrameworkElement
             (_scale, _center, _velocity) = (_toScale, _toCenter, 0);
             _animating = false;
             CompositionTarget.Rendering -= Animate;
-            if (_pendingFull != null) (_full, _pendingFull) = (_pendingFull, null);
+            if (_pendingFull != null) Swap(() => (_full, _pendingFull) = (_pendingFull, null));
         }
         InvalidateVisual();
         Moved?.Invoke();
@@ -293,11 +317,14 @@ sealed class PhotoView : FrameworkElement
         e.Handled = true;
     }
 
+    bool _armed;
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         Focus();
         var p = e.GetPosition(this);
-        if (e.ClickCount == 2) { ToggleActual(p); return; }
+        // 一覧でのダブルクリックは、1回目で開いて2回目がここに届く。拡大するのは、両方ともここで押されたときだけ
+        if (e.ClickCount == 1) _armed = true;
+        else if (e.ClickCount == 2 && _armed) { _armed = false; ToggleActual(p); return; }
         if (!_fit) { _drag = p; CaptureMouse(); Cursor = Cursors.SizeAll; }
     }
 

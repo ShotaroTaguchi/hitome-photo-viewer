@@ -15,9 +15,14 @@ sealed class Library : IDisposable
     readonly object _lock = new();
     readonly List<FileSystemWatcher> _watchers = [];
     readonly Timer _debounce;
+    /// <summary>変更の通知に対応していないフォルダ(一部のNASなど)。見張り直しても失敗を繰り返すだけなので、覚えておく。</summary>
+    readonly ConcurrentDictionary<string, bool> _unwatchable = new(StringComparer.OrdinalIgnoreCase);
     string[] _roots = [];
     CancellationTokenSource? _cts;
-    volatile bool _disposed;
+    volatile bool _disposed, _retry;
+
+    /// <summary>直前の走査が失敗で終わった。</summary>
+    public volatile bool Failed;
 
     /// <summary>写真一覧が変わった(バックグラウンドスレッドから呼ばれる)。</summary>
     public event Action<Photo[]>? Changed;
@@ -40,9 +45,9 @@ sealed class Library : IDisposable
     public void SetRoots(IEnumerable<string> roots, bool publishKnown = false)
     {
         lock (_lock) _roots = roots.ToArray();
+        _unwatchable.Clear();
         if (publishKnown && !_known.IsEmpty)
             Changed?.Invoke(_known.Values.Where(p => _roots.Any(r => IsUnder(p.Path, r))).ToArray());
-        Watch();
         Rescan();
     }
 
@@ -51,6 +56,17 @@ sealed class Library : IDisposable
         if (_disposed) return;
         lock (_lock) _cts?.Cancel();
         _wake.Set();
+    }
+
+    /// <summary>前に読めなかった写真も含めて、確かめ直す。</summary>
+    public void Reload() { _retry = true; _unwatchable.Clear(); Rescan(); }
+    /// <summary>外付けドライブがつながった。</summary>
+    public void Reconnected() { _unwatchable.Clear(); RescanSoon(); }
+    /// <summary>変更が続くことが多いので、少し落ち着いてから確かめ直す。</summary>
+    public void RescanSoon()
+    {
+        try { if (!_disposed) _debounce.Change(1500, Timeout.Infinite); }
+        catch (ObjectDisposedException) { } // ちょうど閉じたところ
     }
 
     public static bool IsUnder(string path, string dir)
@@ -69,9 +85,11 @@ sealed class Library : IDisposable
             CancellationTokenSource cts;
             string[] roots;
             lock (_lock) { _cts = cts = new(); roots = _roots; }
-            try { Scan(roots, cts.Token); }
+            Failed = false;
+            // つながっていないフォルダは確かめるだけで時間がかかることがあるので、画面とは別のスレッドで見張り直す
+            try { Watch(roots); Scan(roots, cts.Token); }
             catch (OperationCanceledException) { }
-            catch (Exception e) { Status?.Invoke("読み込みエラー: " + e.Message); }
+            catch (Exception e) { Failed = true; Status?.Invoke("読み込みエラー: " + e.Message); }
         }
     }
 
@@ -82,19 +100,25 @@ sealed class Library : IDisposable
         bool allOnline = true;
         foreach (var root in roots)
         {
-            if (!Directory.Exists(root))
+            try
             {
-                // 外付けドライブ等が未接続: 索引は消さずに残す
-                allOnline = false;
-                foreach (var p in _known.Values) if (IsUnder(p.Path, root)) found[p.Path] = p;
-                continue;
+                if (!Directory.Exists(root)) throw new DirectoryNotFoundException();
+                foreach (var p in Enumerate(root))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    found[p.Path] = _known.TryGetValue(p.Path, out var k) && k.SameFile(p) && !(_retry && k.HasMeta && k.W == 0) ? k.WithCloud(p.Cloud) : p;
+                }
+                // 途中で抜かれると、残りは「空」に見えるだけのことがある。消えたと取り違えない
+                if (!Directory.Exists(root)) throw new DirectoryNotFoundException();
             }
-            foreach (var p in Enumerate(root))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                ct.ThrowIfCancellationRequested();
-                found[p.Path] = _known.TryGetValue(p.Path, out var k) && k.SameFile(p) ? k : p;
+                // 外付けドライブ等が未接続、または途中で切れた: 索引は消さずに残し、ほかのフォルダは続ける
+                allOnline = false;
+                foreach (var p in _known.Values) if (IsUnder(p.Path, root)) found.TryAdd(p.Path, p);
             }
         }
+        _retry = false;
         foreach (var path in _known.Keys) if (!found.ContainsKey(path)) _known.TryRemove(path, out _);
         foreach (var (path, p) in found) _known[path] = p;
 
@@ -107,6 +131,7 @@ sealed class Library : IDisposable
         if (todo.Length > 0)
         {
             int done = 0;
+            var saved = System.Diagnostics.Stopwatch.StartNew();
             RunWorkers(Math.Clamp(Environment.ProcessorCount / 2, 2, 6), todo.Length, ct, n =>
             {
                 int i = todo[n];
@@ -117,6 +142,7 @@ sealed class Library : IDisposable
             {
                 Status?.Invoke($"写真を読み込み中 {done:N0} / {todo.Length:N0}");
                 Changed?.Invoke((Photo[])all.Clone());
+                if (saved.ElapsedMilliseconds > 30000) { SaveIndex((Photo[])all.Clone()); saved.Restart(); } // 途中で閉じても、続きから始められる
             });
             Changed?.Invoke((Photo[])all.Clone());
         }
@@ -168,24 +194,33 @@ sealed class Library : IDisposable
             new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 32 })
         {
             ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory && Imaging.IsPhoto(e.FileName),
+            ShouldRecursePredicate = (ref FileSystemEntry e) => (e.Attributes & FileAttributes.ReparsePoint) == 0 || !LoopsBack(e.ToFullPath()),
         };
     }
 
-    void Watch()
+    /// <summary>自分の上位を指すリンク。たどると同じ写真が何重にも増える。</summary>
+    static bool LoopsBack(string dir)
+    {
+        try { return Directory.ResolveLinkTarget(dir, true) is { } to && IsUnder(dir, to.FullName); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    void Watch(string[] roots)
     {
         lock (_watchers)
         {
+            if (_disposed) return;
             foreach (var w in _watchers) w.Dispose();
             _watchers.Clear();
-            foreach (var r in _roots)
+            foreach (var r in roots)
             {
                 try
                 {
-                    if (!Directory.Exists(r)) continue;
+                    if (_unwatchable.ContainsKey(r) || !Directory.Exists(r)) continue;
                     var w = new FileSystemWatcher(r)
                     {
                         IncludeSubdirectories = true, InternalBufferSize = 65536,
-                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes,
                     };
                     void On(object s, FileSystemEventArgs e)
                     {
@@ -194,11 +229,16 @@ sealed class Library : IDisposable
                         if (folderEvent || Imaging.IsPhoto(e.FullPath)
                             || (e is RenamedEventArgs n && (Imaging.IsPhoto(n.OldFullPath) || Directory.Exists(n.FullPath)))
                             || (e.ChangeType is WatcherChangeTypes.Deleted or WatcherChangeTypes.Created && !File.Exists(e.FullPath)))
-                            _debounce.Change(1500, Timeout.Infinite);
+                            RescanSoon();
                     }
                     w.Created += On; w.Deleted += On; w.Changed += On;
                     w.Renamed += (s, e) => On(s, e);
-                    w.Error += (_, _) => _debounce.Change(3000, Timeout.Infinite);
+                    w.Error += (_, e) =>
+                    {
+                        // 通知があふれたか、フォルダが見えなくなったときだけ確かめ直す
+                        if (e.GetException() is InternalBufferOverflowException || !Directory.Exists(r)) RescanSoon();
+                        else _unwatchable[r] = true;
+                    };
                     w.EnableRaisingEvents = true;
                     _watchers.Add(w);
                 }
@@ -221,10 +261,12 @@ sealed class Library : IDisposable
                     HasMeta = r.ReadBoolean(), W = r.ReadInt32(), H = r.ReadInt32(),
                     Orientation = r.ReadByte(), Taken = r.ReadInt64(),
                 };
+                _ = p.Date; // 日時として扱えない値なら、ここで壊れていると分かる
                 _known[p.Path] = p;
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch { _known.Clear(); } // 壊れていたら、読み直して作り直す
     }
 
     static void SaveIndex(Photo[] all)
@@ -238,7 +280,7 @@ sealed class Library : IDisposable
                 w.Write(Magic); w.Write(all.Length);
                 foreach (var p in all)
                 {
-                    w.Write(p.Path); w.Write(p.Size); w.Write(p.MtimeUtc); w.Write(p.Cloud); w.Write(p.HasMeta);
+                    w.Write(p.Path); w.Write(p.Size); w.Write(p.MtimeUtc); w.Write(p.Cloud); w.Write(p.HasMeta && p.W > 0); // 読めなかったものは、次の起動で試し直す
                     w.Write(p.W); w.Write(p.H); w.Write(p.Orientation); w.Write(p.Taken);
                 }
             }
@@ -251,7 +293,9 @@ sealed class Library : IDisposable
     {
         _disposed = true;
         lock (_lock) _cts?.Cancel();
-        lock (_watchers) foreach (var w in _watchers) w.Dispose();
+        // 応答のないフォルダを確かめている最中なら、待たずに閉じる
+        if (Monitor.TryEnter(_watchers))
+            try { foreach (var w in _watchers) w.Dispose(); } finally { Monitor.Exit(_watchers); }
         _debounce.Dispose();
         _wake.Set();
     }

@@ -40,7 +40,13 @@ public partial class MainWindow : Window
         Theme.Apply(_s.Theme);
         InitializeComponent();
         _screen = new(this);
-        _barTimer.Tick += (_, _) => { if (!BarInUse) ShowBar(false); };
+        _barTimer.Tick += (_, _) =>
+        {
+            if (ViewerOpen || BarInUse) return;
+            ShowBar(false);
+            // 検索欄ごと隠れるので、絞り込んだままだと写真が消えたように見える
+            if (Search.Text.Length > 0) Toast((null, $"「{Search.Text}」で絞り込み中"), (_full ? "Ctrl+F" : "Esc", _full ? "検索" : "解除"));
+        };
         _sideTimer.Tick += (_, _) => { if (!SideInUse) ShowSide(false); };
         _edge.Tick += (_, _) => { _edge.Stop(); if (PointerIn is { } p && p.X <= EdgeZone) ShowSide(true); };
         PreviewMouseMove += (_, e) => PointerMoved(TestPointer ?? e.GetPosition(this), e.LeftButton == MouseButtonState.Pressed);
@@ -50,6 +56,8 @@ public partial class MainWindow : Window
         _rules = new(_s.FolderRules);
         Photos.Loader = View.Loader = _loader;
         Photos.RowHeight = _s.RowHeight;
+        // 日本語入力がオンのままだと、E や T などの1文字のキーが入力に取られる。文字を打つのは検索欄だけ
+        foreach (var x in new DependencyObject[] { this, Photos, View, FolderList }) InputMethod.SetIsInputMethodEnabled(x, false);
         LayoutFull();
         Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
         foreach (var r in _s.Roots) _expanded.Add(r);
@@ -68,11 +76,12 @@ public partial class MainWindow : Window
             if (WindowState == WindowState.Maximized && !_full) Dispatcher.BeginInvoke(() => { if (WindowState == WindowState.Maximized && !_full) Maximize(); });
             else if (WindowState == WindowState.Normal) Dispatcher.BeginInvoke(_screen.Refit); // 最小化している間に変わった分
         };
+        LocationChanged += (_, _) => { if (_full) Dispatcher.BeginInvoke(_screen.Follow); };
         TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
         _lib.Changed += all => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnLibrary(all));
-        _lib.Status += t => Dispatcher.BeginInvoke(() => { Busy = t != null; StatusText.Text = t ?? ""; });
+        _lib.Status += t => Dispatcher.BeginInvoke(() => OnStatus(t));
 
         Photos.Opened += OpenViewer;
         Photos.Scrolled += SyncBar;
@@ -96,6 +105,8 @@ public partial class MainWindow : Window
             SizeSlider.Width = e.NewSize.Width < 700 ? 72 : 110;
             // 大きさは右のパネルから、フォルダ名は左の一覧から分かるので、先に省く
             SizeSlider.Visibility = TitleBox.Visibility = e.NewSize.Width < 640 ? Visibility.Collapsed : Visibility.Visible;
+            // キーでも使えるものを隠して、検索欄を残す
+            GridExifBtn.Visibility = FullBtn.Visibility = e.NewSize.Width < 480 ? Visibility.Collapsed : Visibility.Visible;
         };
 
         Bar.Scroll += (_, e) =>
@@ -120,7 +131,13 @@ public partial class MainWindow : Window
         {
             if (_syncing || FolderList.SelectedItem is not FolderRow r) return;
             _s.Folder = r.Path;
+            if (r.Path == null) ClearSearch();
             Refresh(true);
+        };
+        FolderList.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            // すでに選んであるときも、押せば本当に全部が出るようにする
+            if (Search.Text.Length > 0 && !OnCheckBox(e.OriginalSource) && (e.OriginalSource as FrameworkElement)?.DataContext is FolderRow { Path: null }) { ClearSearch(); Refresh(true); }
         };
         FolderList.MouseDoubleClick += (_, e) => { if (!OnCheckBox(e.OriginalSource) && FolderList.SelectedItem is FolderRow r) Toggle(r); };
         FolderList.PreviewKeyDown += FolderList_KeyDown;
@@ -163,6 +180,8 @@ public partial class MainWindow : Window
         DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
         Drop += (_, e) =>
         {
+            e.Effects = DragDropEffects.Link; // 指定しないと「移動した」とも受け取れる答えを返し、元のフォルダを消されかねない
+            e.Handled = true;
             if (e.Data.GetData(DataFormats.FileDrop) is string[] f)
                 AddRoots(f.Select(x => Directory.Exists(x) ? x : Path.GetDirectoryName(x)!));
         };
@@ -181,6 +200,29 @@ public partial class MainWindow : Window
         Closed += (_, _) => { Theme.Changed -= OnTheme; Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnWindowsTheme; };
     }
     int _notch;
+
+    /// <summary>もう1つ起動されたとき、代わりにこの窓を前に出す。</summary>
+    internal void BringUp()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    void OnStatus(string? t)
+    {
+        Busy = t != null && !_lib.Failed;
+        StatusText.Text = t ?? "";
+        // 選んでいたフォルダが、名前の変更や削除でなくなったら、空の一覧のまま残さない
+        if (t == null && _s.Folder is { } f && _all.Length > 0 && !_s.Roots.Contains(f, StringComparer.OrdinalIgnoreCase) && !_all.Any(p => Library.IsUnder(p.Path, f)))
+        {
+            _s.Folder = null;
+            BuildFolderList();
+            Refresh(true);
+        }
+        UpdateEmpty();
+    }
+
+    void ClearSearch() { Search.Text = ""; _searchDelay.Stop(); }
 
     // ---- 見た目 ----
 
@@ -261,6 +303,7 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)!.AddHook(OnMaximize);
+        _screen.KeepInside();
         if (_s.Maximized) Maximize(false); // 前回広げたまま閉じたときは、最初から広げて出す
         PaintFrame();
         // 横2枚のタイルで足りる細かさ。長辺で指定するので、正方形に切り抜く分の余裕を持たせる
@@ -291,6 +334,8 @@ public partial class MainWindow : Window
             Maximize();
         }
         else if (msg == 0x007E || (msg == 0x001A && wp == 0x2F)) Dispatcher.BeginInvoke(_screen.Refit); // 解像度、タスクバーを除いた広さの変更
+        else if (msg == 0x02E0 && _full) Dispatcher.BeginInvoke(_screen.Refit); // 拡大率の違うモニターへ移った
+        else if (msg == 0x0219 && wp == 0x8000) _lib.Reconnected(); // 外付けドライブがつながった
         return 0;
     }
 
@@ -334,7 +379,7 @@ public partial class MainWindow : Window
             int i = _viewPath == null ? -1 : Photos.IndexOf(_viewPath);
             if (i >= 0)
             {
-                bool changed = _shown is { } s && !s.SameFile(items[i]);
+                bool changed = _shown is { } s && (!s.SameFile(items[i]) || (!s.HasMeta && items[i].HasMeta && View.IsFit));
                 _index = i;
                 if (changed) ShowAt(i); else UpdateViewerText();
             }
@@ -347,12 +392,13 @@ public partial class MainWindow : Window
     {
         Empty.Visibility = Photos.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool none = _s.Roots.Count == 0;
-        EmptyBtn.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
+        EmptyBtn.Visibility = none || (_all.Length == 0 && !Busy) ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = none ? "写真の入ったフォルダを追加してください\nサブフォルダの中まで、まとめて一覧できます"
             : _all.Length > 0 && !_all.Any(p => (_s.Folder == null || Library.IsUnder(p.Path, _s.Folder)) && _rules.IsVisible(p.Dir))
                 ? "チェックを外したフォルダの写真は表示されません"
             : Search.Text.Length > 0 ? "一致する写真がありません"
-            : Busy ? "写真を探しています…" : "写真がありません";
+            : Busy ? "写真を探しています…"
+            : _all.Length == 0 ? "表示できる写真が見つかりませんでした\nRAWファイルは対象外です" : "写真がありません";
     }
 
     void SyncBar()
@@ -682,7 +728,7 @@ public partial class MainWindow : Window
         if (ViewerOpen) CloseViewer();
         _s.Folder = dir;
         for (var d = Path.GetDirectoryName(dir); d != null && _s.Roots.Any(r => Library.IsUnder(d, r)); d = Path.GetDirectoryName(d)) _expanded.Add(d);
-        Search.Text = "";
+        ClearSearch(); // 後から絞り込み直しが走ると、先頭へ戻されてしまう
         BuildFolderList();
         if (FolderList.SelectedItem != null) FolderList.ScrollIntoView(FolderList.SelectedItem);
         Refresh(true);
@@ -774,7 +820,7 @@ public partial class MainWindow : Window
         ViewName.Text = p.Name;
         ViewSub.Text = $"{_index + 1:N0} / {Photos.Items.Count:N0}   ·   {p.Date:yyyy/MM/dd HH:mm}   ·   {Folders.Relative(p.Dir, _s.Roots)}";
         ZoomBtn.Content = View.IsFit ? "全体" : $"{View.ZoomPercent:0}%";
-        ViewError.Text = View.Error ?? "";
+        ViewError.Text = View.Error ?? (View.Fetching ? "ダウンロード中…" : "");
         PrevBtn.Visibility = _index > 0 ? Visibility.Visible : Visibility.Hidden;
         NextBtn.Visibility = _index < Photos.Items.Count - 1 ? Visibility.Visible : Visibility.Hidden;
     }
@@ -1064,13 +1110,14 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && _full && !Search.IsKeyboardFocusWithin) { if (_screen.Cover) ToggleFull(); else RestoreWindow(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.F) { ShowBar(true); Search.Focus(); Search.SelectAll(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.B) { Sidebar_Click(null, null); e.Handled = true; return; }
-        if (e.Key == Key.F5) { _lib.Rescan(); e.Handled = true; return; }
+        if (e.Key == Key.F5) { _loader.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }
         if (Search.IsKeyboardFocusWithin)
         {
             if (e.Key == Key.Escape) { Search.Text = ""; Photos.Focus(); e.Handled = true; }
             else if (e.Key is Key.Enter or Key.Down && e.Key != Key.ImeProcessed) { Photos.Focus(); e.Handled = true; }
             return;
         }
+        if (e.Key == Key.Escape && Search.Text.Length > 0) { ClearSearch(); Refresh(false); e.Handled = true; return; }
         if (ctrl && e.Key == Key.C) { CopyFile(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.E) { Reveal(); e.Handled = true; return; }
         if (e.Key == Key.E && Keyboard.Modifiers == ModifierKeys.None) { ToggleGridExif(); e.Handled = true; return; }

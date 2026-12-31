@@ -31,7 +31,13 @@ public sealed class Photo(string path, long size, long mtimeUtc, bool cloud)
         SHA1.HashData(Encoding.UTF8.GetBytes($"{Path.ToUpperInvariant()}|{MtimeUtc}|{Size}")));
     string? _key;
 
-    public bool SameFile(Photo o) => Size == o.Size && MtimeUtc == o.MtimeUtc && Cloud == o.Cloud;
+    public bool SameFile(Photo o) => Size == o.Size && MtimeUtc == o.MtimeUtc;
+
+    /// <summary>OneDriveの「空き容量を増やす」などで、中身は同じまま置き場所だけが変わったもの。</summary>
+    public Photo WithCloud(bool cloud) => cloud == Cloud ? this : new(Path, Size, MtimeUtc, cloud)
+    {
+        HasMeta = HasMeta, W = W, H = H, Orientation = Orientation, Taken = Taken,
+    };
 
     public Photo With(int w, int h, byte orientation, long? taken) => new(Path, Size, MtimeUtc, Cloud)
     {
