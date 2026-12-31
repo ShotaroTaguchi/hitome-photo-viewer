@@ -26,6 +26,8 @@ public sealed class Settings
     public ThemeChoice Theme { get; set; } = ThemeChoice.Dark;
     /// <summary>フォルダの表示可否。書かれていないフォルダは、いちばん近い上位の指定に従う。</summary>
     public Dictionary<string, bool> FolderRules { get; set; } = [];
+    /// <summary>並び替えた階層の順番。親フォルダのパスごとに、中のフォルダ名を並べる。登録したフォルダ自体は "" に、パスで並べる。書かれていない階層は、追加した順か名前順。</summary>
+    public Dictionary<string, List<string>> FolderOrder { get; set; } = [];
     public string? Folder { get; set; }
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;
@@ -79,6 +81,7 @@ public sealed class Settings
         var d = new Settings();
         Roots = (Roots ?? []).Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r)).ToList();
         FolderRules ??= [];
+        FolderOrder = (FolderOrder ?? []).Where(o => o.Value != null).ToDictionary(o => o.Key, o => o.Value.Where(n => n != null).ToList());
         if (!Enum.IsDefined(Sort)) Sort = d.Sort;
         if (!Enum.IsDefined(Group)) Group = d.Group;
         if (!Enum.IsDefined(Theme)) Theme = d.Theme;

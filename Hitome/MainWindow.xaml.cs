@@ -55,6 +55,7 @@ public partial class MainWindow : Window
         _loader = new(_store);
         _lib = new(_store);
         _rules = new(_s.FolderRules);
+        _orders = new(_s.FolderOrder);
         Photos.Loader = View.Loader = _loader;
         Photos.RowHeight = _s.RowHeight;
         // 日本語入力がオンのままだと、E や T などの1文字のキーが入力に取られる。文字を打つのは検索欄だけ
@@ -531,7 +532,7 @@ public partial class MainWindow : Window
     void OnLibrary(Photo[] all)
     {
         _all = all.Where(p => _s.Roots.Any(r => Library.IsUnder(p.Path, r))).ToArray();
-        _tree = Folders.Build(_all, _s.Roots, _rules);
+        _tree = Folders.Build(_all, _s.Roots, _rules, _orders);
         BuildFolderList();
         Refresh(false);
     }
@@ -542,7 +543,7 @@ public partial class MainWindow : Window
         if (_s.Folder is { } f) q = q.Where(p => Library.IsUnder(p.Path, f));
         foreach (var w in Search.Text.Split([' ', '　'], StringSplitOptions.RemoveEmptyEntries))
             q = q.Where(p => Folders.Relative(p.Path, _s.Roots).Contains(w, StringComparison.CurrentCultureIgnoreCase));
-        var (items, groups) = Folders.Arrange(q, _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots);
+        var (items, groups) = Folders.Arrange(q, _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots, _orders);
         Photos.SetItems(items, groups, toTop);
 
         TitleText.Text = _s.Folder == null ? "すべての写真" : (FolderList.SelectedItem as FolderRow)?.Name ?? Path.GetFileName(_s.Folder);
@@ -562,7 +563,7 @@ public partial class MainWindow : Window
             else if (_shown is { } lost)
             {
                 // 勝手に別の写真や一覧へ移らない。前後へ進めるよう、並びの中で本来あった場所を覚えておく
-                var with = Folders.Arrange(items.Append(lost), _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots).Items;
+                var with = Folders.Arrange(items.Append(lost), _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots, _orders).Items;
                 _index = with.FindIndex(p => p.Path == lost.Path);
                 Photos.Current = Math.Min(_index, items.Count - 1);
                 ShowGone();
@@ -689,17 +690,29 @@ public partial class MainWindow : Window
 
     void FolderList_RightClick(object sender, MouseButtonEventArgs e)
     {
-        if ((e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow { Path: { } path } r) return;
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow r) return;
+        FolderMenu(r).IsOpen = true;
+        e.Handled = true;
+    }
+
+    internal ContextMenu FolderMenu(FolderRow r)
+    {
         var m = _folderMenu = new ContextMenu();
+        if (r.Path is not { } path)
+        {
+            var reset = Item("すべての並び順をリセット", ResetAllOrders);
+            reset.IsEnabled = _orders.Any;
+            m.Items.Add(reset);
+            return m;
+        }
         m.Items.Add(Item("エクスプローラーで開く", () => Launch(path)));
+        AddMoveItems(m, r);
         if (r.IsRoot)
         {
-            AddMoveItems(m, path);
             m.Items.Add(new Separator());
             m.Items.Add(Item("一覧から外す (ファイルは消えません)", () => RemoveRoot(path)));
         }
-        m.IsOpen = true;
-        e.Handled = true;
+        return m;
     }
 
     void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -1438,6 +1451,7 @@ public partial class MainWindow : Window
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F11) { ToggleFull(); e.Handled = true; return; }
         if (e.Key == Key.F5) { _loader.Retry(); Photos.Exifs.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }
+        if (ctrl && e.Key == Key.Z && !Search.IsKeyboardFocusWithin && UndoOrder()) { e.Handled = true; return; }
         if (ctrl && e.Key == Key.F && ViewerOpen) CloseViewer(); // 検索は一覧で行う
         if (ViewerOpen)
         {

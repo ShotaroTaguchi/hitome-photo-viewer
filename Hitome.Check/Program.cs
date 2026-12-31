@@ -498,9 +498,9 @@ static class Program
         Up(p);
         Check("いちばん上へ動かせる", Now() == "テスト 2024 2025" && !w.FolderMoving && !w.DropLine.IsVisible && !Row(c).Moving, Now());
         Check("動かしても、選んでいるフォルダと写真は変わらない", w.FolderList.SelectedIndex == 0 && w.Photos.Items.Count == w.LibraryCount);
-        Check("すぐ保存される", Settings.Load().Roots.SequenceEqual([c, a, b]));
+        Check("すぐ保存され、追加した順も残る", Settings.Load() is { } saved && saved.FolderOrder[""].SequenceEqual([c, a, b]) && saved.Roots.SequenceEqual([a, b, c]));
         p = In(c); Down(p); var low = In(b); To(new(low.X, low.Y + 200)); Up(new(low.X, low.Y + 200));
-        Check("いちばん下へ動かせる", Now() == "2024 2025 テスト", Now());
+        Check("いちばん下へ動かせて、元の順なら記録も消える", Now() == "2024 2025 テスト" && Settings.Load().FolderOrder.Count == 0, Now());
         p = In(a); Down(p); To(In(b)); bool held = w.FolderMoving; Key(w, System.Windows.Input.Key.Escape);
         Check("Escでやめられる", held && !w.FolderMoving && !w.DropLine.IsVisible);
         Up(In(b));
@@ -516,9 +516,46 @@ static class Program
         // クリックはこれまでどおり
         p = In(b); Down(p); Up(p);
         Check("動かさなければ、クリックで選べる", (w.FolderList.SelectedItem as FolderRow)?.Path == b && w.Photos.Items.All(x => Library.IsUnder(x.Path, b)), w.CountText.Text);
-        var child = w.FolderList.Items.Cast<FolderRow>().First(r => r.Depth == 1);
-        p = In(child.Path!); Down(p); Pump(30); To(In(c)); Up(In(c));
-        Check("中のフォルダは動かない", Now() == "2024 2025 テスト" && !w.FolderMoving, Now());
+
+        // 中のフォルダ
+        string kyoto = Path.Combine(a, "05_京都"), hokkaido = Path.Combine(a, "08_北海道");
+        string Kids() => string.Join(" ", Row(a).Children.Select(r => r.Name));
+        FrameworkElement Grip(string at)
+        {
+            var item = (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(at));
+            FrameworkElement? Find(DependencyObject o) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i)).Select(x => x is FrameworkElement { Name: "Grip" } g ? g : Find(x)).FirstOrDefault(x => x != null);
+            return Find(item)!;
+        }
+        Over(); To(In(kyoto)); Pump(100);
+        Check("カーソルを合わせた行だけに、6つの点が出る", Grip(kyoto).IsVisible && !Grip(hokkaido).IsVisible && !Grip(b).IsVisible);
+        Shot(w, "81-grip");
+        To(In(Path.Combine(c, "回転"))); Pump(100);
+        Check("ほかにフォルダのない階層では、点を出さない", !Grip(Path.Combine(c, "回転")).IsVisible);
+        var grip = Grip(hokkaido);
+        p = grip.TranslatePoint(new(9, grip.ActualHeight / 2), w); Down(p); To(In(b));
+        Check("別の親の上では、線を出さない", w.FolderMoving && !w.DropLine.IsVisible);
+        To(In(kyoto, .2));
+        Check("同じ親の中では、字下げした線が出る", w.DropLine.IsVisible && w.DropLine.Margin.Left == 28, w.DropLine.Margin.Left);
+        Shot(w, "82-child");
+        Up(In(kyoto, .2));
+        Check("点をつかんで、中のフォルダを動かせる", Kids() == "08_北海道 05_京都" && Now() == "2024 2025 テスト" && (w.FolderList.SelectedItem as FolderRow)?.Path == b, Kids());
+        p = In(hokkaido); Down(p); To(In(b)); Up(In(b));
+        Check("別の親の上で離すと取り消し", Kids() == "08_北海道 05_京都", Kids());
+
+        // 元に戻す
+        void CtrlZ() { var k = new byte[256]; k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); Pump(50); }
+        MenuItem Menu(string at, string text) => w.FolderMenu(Row(at)).Items.OfType<MenuItem>().First(x => (string)x.Header == text);
+        void Click(MenuItem x) { x.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump(50); }
+        CtrlZ();
+        Check("Ctrl+Zで直前の並び替えを戻す", Kids() == "05_京都 08_北海道" && !Menu(kyoto, "この階層の並び順をリセット").IsEnabled, Kids());
+        w.MoveFolder(kyoto, 1); w.MoveFolder(c, 0);
+        Click(Menu(kyoto, "この階層の並び順をリセット"));
+        Check("その階層だけリセット", Kids() == "05_京都 08_北海道" && Now() == "テスト 2024 2025", $"{Kids()} / {Now()}");
+        CtrlZ();
+        Check("リセットもCtrl+Zで取り消せる", Kids() == "08_北海道 05_京都" && Now() == "テスト 2024 2025", $"{Kids()} / {Now()}");
+        MenuItem All() => w.FolderMenu((FolderRow)w.FolderList.Items[0]!).Items.OfType<MenuItem>().Single();
+        Click(All());
+        Check("すべてリセットすると、追加した順と名前順に戻る", Kids() == "05_京都 08_北海道" && Now() == "2024 2025 テスト" && !All().IsEnabled && Settings.Load().FolderOrder.Count == 0, $"{Kids()} / {Now()}");
 
         // キーと右クリック
         p = In(c); Down(p); Up(p);
@@ -526,10 +563,11 @@ static class Program
         Check("Alt+↑で上へ", Now() == "2024 テスト 2025" && (w.FolderList.SelectedItem as FolderRow)?.Path == c, Now());
         Alt(System.Windows.Input.Key.Down); Alt(System.Windows.Input.Key.Down);
         Check("Alt+↓で下へ。端では止まる", Now() == "2024 2025 テスト", Now());
-        var m = new ContextMenu(); w.AddMoveItems(m, a);
-        var items = m.Items.OfType<MenuItem>().ToArray();
-        items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Check("右クリックで下へ。いちばん上では「上へ」を選べない", !items[0].IsEnabled && items[1].IsEnabled && Now() == "2025 2024 テスト", Now());
+        bool top = !Menu(a, "上へ移動").IsEnabled;
+        Click(Menu(a, "下へ移動"));
+        Check("右クリックで下へ。いちばん上では「上へ」を選べない", top && Now() == "2025 2024 テスト", Now());
+        p = In(kyoto); Down(p); Up(p); Alt(System.Windows.Input.Key.Down);
+        Check("中のフォルダも、Alt+↓で下へ", Kids() == "08_北海道 05_京都" && (w.FolderList.SelectedItem as FolderRow)?.Path == kyoto, Kids());
 
         // 写真の並び
         w.FolderList.SelectedIndex = 0;
@@ -537,7 +575,7 @@ static class Program
         string[] Dirs() => w.Photos.Items.Select(x => x.Dir).Distinct().ToArray();
         string[] Tree() { var l = new List<string>(); void Add(FolderRow r) { l.Add(r.Path!); r.Children.ForEach(Add); } foreach (var r in w.FolderList.Items.Cast<FolderRow>().Where(r => r.IsRoot)) Add(r); return l.Where(Dirs().Contains).ToArray(); }
         Check("「フォルダごと」の写真も、左の一覧と同じ順", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(b), string.Join(" ", Dirs().Select(Path.GetFileName)));
-        w.MoveRoot(c, 0);
+        w.MoveFolder(c, 0);
         Check("並び替えると、写真の順もすぐ変わる", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(c), string.Join(" ", Dirs().Select(Path.GetFileName)));
 
         // 左端から引き出しているとき、1枚表示のとき
@@ -551,6 +589,28 @@ static class Program
         Check("1枚表示でも並び替えられて、写真はそのまま", w.ViewerOpen && Now() == "2025 テスト 2024" && w.Photos.Items[w.Photos.IndexOf(shown)].Path == shown, Now());
         p = In(b); Down(p); Up(p); Pump(100);
         Check("1枚表示から、クリックでその一覧へ", !w.ViewerOpen && (w.FolderList.SelectedItem as FolderRow)?.Path == b);
+
+        // 登録し直しても、付けた順番は残る
+        w.Sidebar_Click(null, null);
+        w.AddRoots([root]); Until(() => !w.Busy, 60000);
+        w.GoToFolder(kyoto); w.UpdateLayout();
+        Check("上の階層を登録し直しても、中の順番は残る", Kids() == "08_北海道 05_京都" && Now() == "写真", $"{Now()}: {Kids()}");
+
+        // 一覧に収まらない数
+        var lots = Path.Combine(_work, "lots");
+        if (!Directory.Exists(lots))
+            for (int i = 0; i < 40; i++) { var d = Path.Combine(lots, $"{i:00}"); Directory.CreateDirectory(d); File.Copy(Path.Combine(c, "回転", "orient1.jpg"), Path.Combine(d, "a.jpg")); }
+        w.AddRoots([lots]); Until(() => !w.Busy, 60000);
+        string first = Path.Combine(lots, "00");
+        w.FolderList.ScrollIntoView(Row(first)); w.UpdateLayout();
+        w.FolderList.ScrollIntoView(Row(Path.Combine(lots, "05"))); w.UpdateLayout();
+        p = In(first); Down(p); To(new(p.X, p.Y + 20));
+        var bottom = w.FolderArea.TranslatePoint(new(150, w.FolderArea.ActualHeight - 6), w);
+        To(bottom);
+        bool sent = Until(() => w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(Path.Combine(lots, "39"))) is FrameworkElement { IsVisible: true } e && e.TranslatePoint(new(0, e.ActualHeight), w.FolderArea).Y <= w.FolderArea.ActualHeight + 1, 15000);
+        Up(bottom);
+        var last = Row(lots).Children;
+        Check("端に寄せると一覧が送られ、画面外の位置へも動かせる", sent && last.Count == 40 && last[^1].Name == "00" && last[0].Name == "01", $"{sent} {last[0].Name}…{last[^1].Name}");
         w.Close();
     }
 
@@ -1208,7 +1268,7 @@ static class Program
         Console.WriteLine("-- 壊れにくさ");
         var file = Path.Combine(Settings.DataDir, "settings.json");
         Directory.CreateDirectory(Settings.DataDir);
-        File.WriteAllText(file, """{ "Roots": null, "FolderRules": null, "Sort": 99, "Group": -1, "Theme": 7, "Gap": "NaN", "RowHeight": "Infinity", "Width": -5 }""");
+        File.WriteAllText(file, """{ "Roots": null, "FolderRules": null, "FolderOrder": { "x": null }, "Sort": 99, "Group": -1, "Theme": 7, "Gap": "NaN", "RowHeight": "Infinity", "Width": -5 }""");
         Open().Close();
         Check("扱えない値の設定でも起動する", Settings.Load() is { Sort: SortMode.Newest, Gap: 4 });
         File.WriteAllText(file, "{ \"Roots\": [\"C:");

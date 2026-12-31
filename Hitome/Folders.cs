@@ -17,6 +17,12 @@ public sealed class FolderRow : INotifyPropertyChanged
     public bool? Check => Shown == 0 && Count > 0 ? false : Shown == Count ? true : null;
     public double Dim => Check == false ? 0.45 : 1;
     public bool IsRoot { get; init; }
+    /// <summary>親の行。登録したフォルダなら null。</summary>
+    public FolderRow? Up { get; init; }
+    /// <summary>同じ階層にほかのフォルダがあり、並び替えられるか。</summary>
+    public bool Movable { get; set; }
+    /// <summary>並び順を覚えるときの名前。</summary>
+    public string OrderName => IsRoot ? Path! : Name;
     public bool Expanded { get; set; }
     public List<FolderRow> Children { get; } = [];
 
@@ -67,6 +73,61 @@ sealed class FolderRules(Dictionary<string, bool> rules)
     }
 }
 
+/// <summary>手で付けたフォルダの並び順。実際の親フォルダごとに覚えるので、登録の仕方を変えても残る。</summary>
+sealed class FolderOrders(Dictionary<string, List<string>> saved)
+{
+    readonly Dictionary<string, Dictionary<string, int>> _ranks = new(StringComparer.OrdinalIgnoreCase);
+    static string Key(string? parent) => parent?.TrimEnd('\\') ?? "";
+    string? Find(string? parent) => saved.Keys.FirstOrDefault(k => string.Equals(k, Key(parent), StringComparison.OrdinalIgnoreCase));
+
+    public bool Any => saved.Count > 0;
+    public bool Has(string? parent) => Find(parent) != null;
+
+    /// <summary>付けた順番。付けていないもの(後からできたフォルダなど)は最後。</summary>
+    public int Rank(string? parent, string name)
+    {
+        if (saved.Count == 0) return int.MaxValue;
+        if (!_ranks.TryGetValue(Key(parent), out var r))
+        {
+            _ranks[Key(parent)] = r = new(StringComparer.OrdinalIgnoreCase);
+            if (Find(parent) is { } k) foreach (var n in saved[k]) r.TryAdd(n, r.Count);
+        }
+        return r.GetValueOrDefault(name, int.MaxValue);
+    }
+
+    /// <summary>順番を付ける。null なら元の順に戻す。</summary>
+    public void Set(string? parent, List<string>? names)
+    {
+        if (Find(parent) is { } k) saved.Remove(k);
+        if (names != null) saved[Key(parent)] = names;
+        _ranks.Clear();
+    }
+
+    public Dictionary<string, List<string>> Copy() => new(saved);
+    public void Restore(Dictionary<string, List<string>> to)
+    {
+        saved.Clear();
+        foreach (var (k, v) in to) saved[k] = v;
+        _ranks.Clear();
+    }
+
+    /// <summary>登録したフォルダを、付けた順に並べる。付けていなければ追加した順。</summary>
+    public List<string> Roots(IEnumerable<string> roots) => roots.OrderBy(r => Rank(null, r)).ToList();
+
+    /// <summary>同じ登録フォルダの中にある2つを、左の一覧と同じ順で比べる。</summary>
+    public int Compare(string[] a, string[] b)
+    {
+        int n = Math.Min(a.Length, b.Length), i = 0;
+        while (i < n && string.Equals(a[i], b[i], StringComparison.OrdinalIgnoreCase)) i++;
+        return i == n ? a.Length - b.Length : Compare(string.Join('\\', a[..i]), a[i], b[i]);
+    }
+    public int Compare(string? parent, string a, string b)
+    {
+        int c = Rank(parent, a).CompareTo(Rank(parent, b));
+        return c != 0 ? c : Folders.Natural.Compare(a, b);
+    }
+}
+
 static class Folders
 {
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
@@ -74,18 +135,12 @@ static class Folders
     /// <summary>エクスプローラーと同じ、数字を数として比べる並び順。</summary>
     public static readonly Comparer<string> Natural = Comparer<string>.Create(StrCmpLogicalW);
 
-    static readonly Comparer<string[]> ByLevel = Comparer<string[]>.Create((a, b) =>
-    {
-        for (int i = 0; i < Math.Min(a.Length, b.Length); i++) if (Natural.Compare(a[i], b[i]) is not 0 and var c) return c;
-        return a.Length - b.Length;
-    });
-
     /// <summary>写真を含むフォルダだけのツリー。枚数は配下すべての合計。</summary>
-    public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots, FolderRules rules)
+    public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots, FolderRules rules, FolderOrders orders)
     {
         var counts = photos.GroupBy(p => p.Dir, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count());
         var result = new List<FolderRow>();
-        foreach (var root in roots)
+        foreach (var root in orders.Roots(roots))
         {
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
             var top = new FolderRow { Name = name.Length > 0 ? name : root, Path = root, IsRoot = true };
@@ -95,7 +150,7 @@ static class Folders
                 dir = Path.TrimEndingDirectorySeparator(dir);
                 if (map.TryGetValue(dir, out var r)) return r;
                 var parent = Get(Path.GetDirectoryName(dir)!);
-                r = new FolderRow { Name = Path.GetFileName(dir), Path = dir, Depth = parent.Depth + 1 };
+                r = new FolderRow { Name = Path.GetFileName(dir), Path = dir, Depth = parent.Depth + 1, Up = parent };
                 parent.Children.Add(r);
                 return map[dir] = r;
             }
@@ -107,7 +162,8 @@ static class Folders
             }
             int Sum(FolderRow r)
             {
-                r.Children.Sort((a, b) => Natural.Compare(a.Name, b.Name));
+                r.Children.Sort((a, b) => orders.Compare(r.Path, a.Name, b.Name));
+                foreach (var c in r.Children) c.Movable = r.Children.Count > 1;
                 r.Count += r.Children.Sum(Sum);
                 r.Shown += r.Children.Sum(c => c.Shown);
                 return r.Count;
@@ -115,19 +171,21 @@ static class Folders
             Sum(top);
             result.Add(top);
         }
+        foreach (var r in result) r.Movable = result.Count > 1;
         return result;
     }
 
     /// <summary>並べ替えとグループ分け。</summary>
-    public static (List<Photo> Items, List<PhotoGroup> Groups) Arrange(IEnumerable<Photo> photos, SortMode sort, GroupMode group, IReadOnlyList<string> roots)
+    public static (List<Photo> Items, List<PhotoGroup> Groups) Arrange(IEnumerable<Photo> photos, SortMode sort, GroupMode group, IReadOnlyList<string> roots, FolderOrders orders)
     {
         var list = photos.ToList();
         var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (group == GroupMode.Folder)
         {
-            // 左のフォルダ一覧と同じ並び。登録した順に、その中は1階層ずつ名前順
-            int Root(string d) { for (int i = 0; i < roots.Count; i++) if (Library.IsUnder(d, roots[i])) return i; return roots.Count; }
-            foreach (var d in list.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Root).ThenBy(d => d.Split('\\'), ByLevel)) rank[d] = rank.Count;
+            // 左のフォルダ一覧と同じ並び
+            var top = orders.Roots(roots);
+            int Root(string d) { for (int i = 0; i < top.Count; i++) if (Library.IsUnder(d, top[i])) return i; return top.Count; }
+            foreach (var d in list.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Root).ThenBy(d => d.Split('\\'), Comparer<string[]>.Create(orders.Compare))) rank[d] = rank.Count;
         }
 
         int KeyOf(Photo p) => group switch

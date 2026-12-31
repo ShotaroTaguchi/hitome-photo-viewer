@@ -5,7 +5,7 @@ using System.Windows.Threading;
 
 namespace Hitome;
 
-/// <summary>登録したフォルダの並び替え。変えるのはHitomeの中の順番だけで、実際のフォルダには触らない。</summary>
+/// <summary>フォルダ一覧の並び替え。動かせるのは同じ親の中だけ。変えるのはHitomeの中の順番だけで、実際のフォルダには触らない。</summary>
 public partial class MainWindow
 {
     /// <summary>つかんでいるフォルダ。Moving になるまでは、まだただのクリックかもしれない。</summary>
@@ -19,6 +19,8 @@ public partial class MainWindow
         public int To = -1;
     }
 
+    readonly FolderOrders _orders;
+    readonly Stack<Dictionary<string, List<string>>> _orderUndo = new();
     FolderDrag? _drag;
     bool _altUsed;
     readonly DispatcherTimer _dragScroll = new() { Interval = TimeSpan.FromMilliseconds(15) };
@@ -35,45 +37,83 @@ public partial class MainWindow
         PreviewKeyUp += (_, e) => { if (_altUsed && (e.Key == Key.System ? e.SystemKey : e.Key) is Key.LeftAlt or Key.RightAlt) { _altUsed = false; e.Handled = true; } };
     }
 
-    /// <summary>登録したフォルダを、上から to 番目(0から)へ移す。</summary>
-    internal void MoveRoot(string path, int to)
+    FolderRow? RowOf(string? path) => FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Path == path);
+    /// <summary>同じ親を持つフォルダ。</summary>
+    List<FolderRow> Siblings(FolderRow r) => r.Up?.Children ?? _tree;
+
+    /// <summary>フォルダを、同じ階層の上から to 番目(0から)へ移す。</summary>
+    internal void MoveFolder(string path, int to)
     {
-        int from = _s.Roots.IndexOf(path);
-        if (from < 0 || to < 0 || to >= _s.Roots.Count || to == from) return;
-        _s.Roots.RemoveAt(from);
-        _s.Roots.Insert(to, path);
+        if (RowOf(path) is not { } row) return;
+        var all = Siblings(row).ToList();
+        int from = all.IndexOf(row);
+        if (from < 0 || to < 0 || to >= all.Count || to == from) return;
+        all.RemoveAt(from);
+        all.Insert(to, row);
+        var names = all.Select(r => r.OrderName).ToList();
+        // 動かした結果が元の順と同じなら、並び替えていないものとして扱う
+        var plain = row.IsRoot ? _s.Roots.ToList() : names.Order(Folders.Natural).ToList();
+        ChangeOrder(() => _orders.Set(row.Up?.Path, names.SequenceEqual(plain) ? null : names));
+    }
+
+    void StepFolder(string path, int by) { if (RowOf(path) is { } r) MoveFolder(path, Siblings(r).IndexOf(r) + by); }
+
+    /// <summary>並び順を変え、Ctrl+Zで戻せるようにする。</summary>
+    void ChangeOrder(Action change)
+    {
+        _orderUndo.Push(_orders.Copy());
+        change();
+        ShowOrder();
+    }
+
+    void ShowOrder()
+    {
         _s.Save();
-        _tree = Folders.Build(_all, _s.Roots, _rules);
+        _tree = Folders.Build(_all, _s.Roots, _rules, _orders);
         BuildFolderList();
         if (_s.Group == GroupMode.Folder && !_s.Tile) Refresh(false);
     }
 
-    void StepRoot(string path, int by) => MoveRoot(path, _s.Roots.IndexOf(path) + by);
+    bool UndoOrder()
+    {
+        if (!_orderUndo.TryPop(out var before)) return false;
+        bool focused = FolderList.IsKeyboardFocusWithin;
+        _orders.Restore(before);
+        ShowOrder();
+        if (focused) RefocusFolder();
+        return true;
+    }
+
+    void ResetAllOrders() => ChangeOrder(() => _orders.Restore([]));
 
     /// <summary>Alt+↑↓ なら、選んでいるフォルダを1つ動かす。</summary>
     bool MoveByKey(FolderRow r, KeyEventArgs e)
     {
         if (e.Key != Key.System || e.SystemKey is not (Key.Up or Key.Down)) return false;
         _altUsed = true;
-        if (r.IsRoot)
+        if (r.Movable)
         {
-            StepRoot(r.Path!, e.SystemKey == Key.Up ? -1 : 1);
+            StepFolder(r.Path!, e.SystemKey == Key.Up ? -1 : 1);
             if (FolderList.SelectedItem != null) FolderList.ScrollIntoView(FolderList.SelectedItem);
             RefocusFolder();
         }
         return true;
     }
 
-    internal void AddMoveItems(ContextMenu m, string path)
+    void AddMoveItems(ContextMenu m, FolderRow r)
     {
-        if (_s.Roots.Count < 2) return;
-        int i = _s.Roots.IndexOf(path);
-        MenuItem up = Item("上へ移動", () => StepRoot(path, -1), "Alt+↑"), down = Item("下へ移動", () => StepRoot(path, 1), "Alt+↓");
-        up.IsEnabled = i > 0;
-        down.IsEnabled = i < _s.Roots.Count - 1;
+        if (!r.Movable) return;
+        var path = r.Path!;
+        var all = Siblings(r);
+        MenuItem up = Item("上へ移動", () => StepFolder(path, -1), "Alt+↑"), down = Item("下へ移動", () => StepFolder(path, 1), "Alt+↓");
+        var reset = Item("この階層の並び順をリセット", () => ChangeOrder(() => _orders.Set(r.Up?.Path, null)));
+        up.IsEnabled = all.IndexOf(r) > 0;
+        down.IsEnabled = all.IndexOf(r) < all.Count - 1;
+        reset.IsEnabled = _orders.Has(r.Up?.Path);
         m.Items.Add(new Separator());
         m.Items.Add(up);
         m.Items.Add(down);
+        m.Items.Add(reset);
     }
 
     // ---- ドラッグ ----
@@ -90,7 +130,7 @@ public partial class MainWindow
 
     void FolderArea_Down(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount != 1 || _s.Roots.Count < 2 || (e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow { IsRoot: true } r || OnRowButton(e.OriginalSource)) return;
+        if (e.ClickCount != 1 || (e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow { Movable: true } r || OnRowButton(e.OriginalSource)) return;
         if (!Mouse.Capture(FolderArea, CaptureMode.SubTree)) return; // マウスを追えないときは、ふつうのクリックに任せる
         // ふつうは押した瞬間に選ばれるが、つかんだだけで写真が切り替わらないよう、選ぶのは離すまで待つ
         e.Handled = true;
@@ -122,12 +162,11 @@ public partial class MainWindow
         if (d.Moving)
         {
             e.Handled = true;
-            if (d.To >= 0) MoveRoot(d.Row.Path!, d.To);
+            if (d.To >= 0) MoveFolder(d.Row.Path!, d.To);
             return;
         }
         // 動かさずに離したので、ただのクリックとして選ぶ
-        var row = FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Path == d.Row.Path);
-        if (row == null) return;
+        if (RowOf(d.Row.Path) is not { } row) return;
         (FolderList.ItemContainerGenerator.ContainerFromItem(row) as UIElement)?.Focus();
         FolderList.SelectedItem = row;
     }
@@ -160,26 +199,30 @@ public partial class MainWindow
         d.To = -1;
         const double slack = 24;
         bool inside = d.At.X >= -slack && d.At.X <= FolderArea.ActualWidth + slack && d.At.Y >= -slack && d.At.Y <= h + slack;
-        if (inside && RowTops() is { } tops)
+        if (inside && RowOf(d.Row.Path) is { } row && RowTops(row) is { } tops
+            && (row.IsRoot || (d.At.Y >= tops[0] - slack / 2 && d.At.Y <= tops[^1] + slack / 2))) // 別の親の中へは入れない
         {
             int at = 0;
             while (at < tops.Length - 1 && d.At.Y >= (Math.Clamp(tops[at], 0, h) + Math.Clamp(tops[at + 1], 0, h)) / 2) at++;
-            int from = _s.Roots.IndexOf(d.Row.Path!);
+            int from = Siblings(row).IndexOf(row);
             d.To = at > from ? at - 1 : at;
-            DropLine.Margin = new(12, Math.Clamp(tops[at] - 1, 0, Math.Max(0, h - 2)), 12, 0);
+            DropLine.Margin = new(12 + row.Depth * 16, Math.Clamp(tops[at] - 1, 0, Math.Max(0, h - 2)), 12, 0);
         }
         DropLine.Visibility = d.To >= 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>登録フォルダそれぞれの上端と、最後のフォルダの下端。画面外の行は作られていないので、行の高さから割り出す。</summary>
-    double[]? RowTops()
+    /// <summary>同じ階層のフォルダそれぞれの上端と、最後のフォルダの(開いている中身も含めた)下端。画面外の行は作られていないので、行の高さから割り出す。</summary>
+    double[]? RowTops(FolderRow row)
     {
         var rows = FolderList.Items.Cast<FolderRow>().ToList();
         int seen = rows.FindIndex(r => FolderList.ItemContainerGenerator.ContainerFromItem(r) is FrameworkElement { IsVisible: true, ActualHeight: > 0 });
         if (seen < 0) return null;
         var c = (FrameworkElement)FolderList.ItemContainerGenerator.ContainerFromIndex(seen);
         double top = c.TranslatePoint(new(), FolderArea).Y;
-        return rows.Select((r, i) => (r.IsRoot, i)).Where(x => x.IsRoot).Select(x => x.i).Append(rows.Count).Select(i => top + (i - seen) * c.ActualHeight).ToArray();
+        var at = Siblings(row).Select(r => rows.IndexOf(r)).ToList();
+        if (at.Contains(-1)) return null;
+        int end = rows.FindIndex(at[^1] + 1, r => r.Depth <= row.Depth);
+        return at.Append(end < 0 ? rows.Count : end).Select(i => top + (i - seen) * c.ActualHeight).ToArray();
     }
 
     /// <summary>上下の端に寄せている間は、一覧を送る。</summary>

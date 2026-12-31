@@ -31,9 +31,23 @@
                   <TextBlock Text="{Binding Chevron}" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="{DynamicResource Sub}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 </Border>
                 <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Check, Mode=OneWay}" Click="FolderCheck_Click" ToolTip="写真の表示 / 非表示" Margin="0,0,4,0"/>
-                <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{DynamicResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="8,0,10,0"/>
+                <!-- つかめる印の6つの点。カーソルを合わせた行だけに出す。つかむのは行のどこでもよい -->
+                <Border x:Name="Grip" DockPanel.Dock="Right" Width="18" Margin="0,0,3,0" Background="Transparent" Cursor="SizeNS" Visibility="Hidden">
+                  <Path Fill="{DynamicResource Sub}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Data="M0,1.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 M5,1.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 M0,6.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 M5,6.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 M0,11.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 M5,11.2 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0"/>
+                </Border>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{DynamicResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="8,0,3,0"/>
                 <TextBlock Text="{Binding Name}" Opacity="{Binding Dim}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
               </DockPanel>
+              <DataTemplate.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding Movable}" Value="True"/>
+                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"/>
+                  </MultiDataTrigger.Conditions>
+                  <Setter TargetName="Grip" Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+              </DataTemplate.Triggers>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
