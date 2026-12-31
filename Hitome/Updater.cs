@@ -17,6 +17,16 @@ static class Updater
     const string Repo = "ShotaroTaguchi/hitome-photo-viewer";
     public const string Home = $"https://github.com/{Repo}";
     public const string Page = $"{Home}/releases/latest";
+    public const string History = $"{Home}/releases";
+    /// <summary>この版で変わったこと。つながっていなくても見せられるよう、exeに入れておく。</summary>
+    public static string Changes
+    {
+        get
+        {
+            using var r = new StreamReader(typeof(Updater).Assembly.GetManifestResourceStream("CHANGES.md")!);
+            return Summary(r.ReadToEnd());
+        }
+    }
     const string Asset = "Hitome.exe";
 
     static readonly HttpClient Http = Client();
@@ -27,15 +37,16 @@ static class Updater
         return c;
     }
 
+    /// <summary>末尾の0を省いた、画面に出す版の番号。</summary>
+    public static string Short(Version v) => v.ToString(v.Build > 0 ? 3 : 2);
+    /// <summary>前回動かした版から新しくなったか。</summary>
+    internal static bool Raised(string? last, Version current) => !Version.TryParse(last, out var v) || Three(v) < current;
+
     public static Version Current { get; } = Three(typeof(Updater).Assembly.GetName().Version!);
     static Version Three(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 
-    /// <summary>今より新しい版があれば返す。つながらないときなどは null。</summary>
-    public static async Task<Release?> Check()
-    {
-        try { return Parse(await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest"), Current); }
-        catch { return null; }
-    }
+    /// <summary>今より新しい版があれば返す。つながらないときは例外になる。</summary>
+    public static async Task<Release?> Check() => Parse(await Http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest"), Current);
 
     internal static Release? Parse(string json, Version current)
     {
@@ -66,11 +77,32 @@ static class Updater
         return string.Join("\n", lines.Count > 8 ? lines.Take(8).Append("…") : lines);
     }
 
-    public static async Task<byte[]> Download(Release r)
+    /// <summary>progress には 0〜100 を渡す。</summary>
+    public static async Task<byte[]> Download(Release r, Action<int> progress)
     {
-        var bytes = await Http.GetByteArrayAsync(r.Url);
+        using var res = await Http.GetAsync(r.Url, HttpCompletionOption.ResponseHeadersRead);
+        res.EnsureSuccessStatusCode();
+        using var body = await res.Content.ReadAsStreamAsync();
+        var bytes = await ReadAll(body, res.Content.Headers.ContentLength, progress);
         if (!Matches(bytes, r.Sha256!)) throw new InvalidDataException("ダウンロードしたファイルが壊れています");
         return bytes;
+    }
+    internal static async Task<byte[]> ReadAll(Stream from, long? total, Action<int> progress)
+    {
+        using var all = new MemoryStream();
+        using var stall = new CancellationTokenSource();
+        var buf = new byte[81920];
+        while (true)
+        {
+            stall.CancelAfter(TimeSpan.FromSeconds(30)); // 遅い回線でも進んでいる間は待ち、止まったら諦める
+            int n;
+            try { n = await from.ReadAsync(buf, stall.Token); }
+            catch (OperationCanceledException) { throw new IOException("ダウンロードが途中で止まりました"); }
+            if (n == 0) return all.ToArray();
+            all.Write(buf, 0, n);
+            if (all.Length > 100 << 20) throw new InvalidDataException("ダウンロードしたファイルが大きすぎます");
+            if (total > 0) progress((int)Math.Min(100, all.Length * 100 / total.Value));
+        }
     }
     internal static bool Matches(byte[] bytes, string sha) => Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha, StringComparison.OrdinalIgnoreCase);
 

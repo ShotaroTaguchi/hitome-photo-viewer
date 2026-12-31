@@ -144,6 +144,7 @@ public partial class MainWindow : Window
         _idle.Tick += (_, _) => { if (Look.IsOpen || ZoomSlider.IsMouseCaptureWithin) return; if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
         PreviewMouseWheel += (_, e) =>
         {
+            if (Updated.IsVisible) return;
             bool size = Keyboard.Modifiers == ModifierKeys.Control, gap = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
             if (!size && (ViewerOpen || !gap)) return;
             // 一覧と1枚表示をまたいだ直後は、回し続けている勢いで拡大や縮小まで進まないよう、いったん止まるのを待つ
@@ -236,17 +237,12 @@ public partial class MainWindow : Window
         double w = Toolbar.ActualWidth;
         static Visibility If(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
         ViewText.Visibility = If(w >= 920);
-        SearchBox.Width = w < 700 ? 140 : 248;
+        SearchBox.Width = w < 480 ? 92 : w < 700 ? 140 : 248;
         SizeSlider.Width = w < 700 ? 72 : 110;
         // 大きさはCtrl+ホイールで変えられ、フォルダ名は左の一覧から分かるので、先に省く
         SizeSlider.Visibility = TitleBox.Visibility = If(w >= 640);
         GridExifBtn.Visibility = FullBtn.Visibility = If(w >= 480);
         GridInfoBtn.Visibility = If(w >= 640); // これより狭いと、パネルを出す場所もない
-        if (_release is not { } r) return;
-        UpdateBtn.Visibility = Visibility.Visible;
-        if (UpdateBtn.IsEnabled) UpdateBtn.Content = w < 480 ? "更新" : $"{r.Version.ToString(r.Version.Build > 0 ? 3 : 2)}に更新";
-        TileBtn.Visibility = If(w >= 480);
-        if (w < 480) SearchBox.Width = 76;
     }
 
     // ---- 更新 ----
@@ -260,36 +256,98 @@ public partial class MainWindow : Window
         _updates.Tick += (_, _) => CheckUpdate();
         _updates.Start(); // 開いたままの人にも届くように
         CheckUpdate();
+        TellUpdated();
     }
 
     async void CheckUpdate()
     {
-        if (_s.CheckUpdates && _release == null && await Updater.Check() is { } r) OfferUpdate(r);
+        if (!_s.CheckUpdates || _release != null) return;
+        try { if (await Updater.Check() is { } r && _release == null) OfferUpdate(r); }
+        catch { } // つながらないときは、次の機会に確かめる
     }
 
-    internal void OfferUpdate(Release r)
+    /// <summary>新しい版になって初めて開いたことを知らせる。入れ替えも再起動も一瞬で、何が起きたのか分からないため。</summary>
+    internal void TellUpdated()
+    {
+        if (Updater.Raised(_s.LastVersion, Updater.Current))
+        {
+            UpdatedText.Text = $"{Updater.Short(Updater.Current)}に更新しました";
+            ChangeList.Children.Clear();
+            foreach (var line in Updater.Changes.Split('\n'))
+            {
+                var row = new DockPanel { Margin = new(0, 4, 0, 4) }; // 折り返した行も、点の右にそろえる
+                bool dot = line.StartsWith('・');
+                if (dot) row.Children.Add(new TextBlock { Text = "•", Width = 16 });
+                row.Children.Add(new TextBlock { Text = dot ? line[1..] : line, TextWrapping = TextWrapping.Wrap, LineHeight = 20 });
+                ChangeList.Children.Add(row);
+            }
+            Updated.Visibility = Visibility.Visible;
+        }
+        if (_s.LastVersion == Updater.Current.ToString()) return;
+        _s.LastVersion = Updater.Current.ToString();
+        _s.Save();
+    }
+    void Updated_Close(object sender, RoutedEventArgs e) => Updated.Visibility = Visibility.Collapsed;
+    void Changes_Click(object sender, RoutedEventArgs e)
+    {
+        Updated.Visibility = Visibility.Collapsed;
+        Launch(Updater.History);
+    }
+
+    /// <summary>設定の確認ボタン。新しい版が見つかったら、そのまま更新のボタンになる。</summary>
+    async void Check_Click(object sender, RoutedEventArgs e)
+    {
+        if (_release != null) { Update_Click(sender, e); return; }
+        CheckBtn.IsEnabled = false;
+        CheckBtn.Content = "確認中…";
+        string said = "最新です";
+        try { if (await Updater.Check() is { } r) OfferUpdate(r, false); }
+        catch { said = "確認できませんでした"; }
+        CheckBtn.IsEnabled = !_updating;
+        if (_release == null) CheckBtn.Content = said;
+    }
+
+    void ShowCheckBtn()
+    {
+        if (!CheckBtn.IsEnabled) return; // 確認や更新の途中
+        CheckBtn.Content = _release is { } r ? $"{Updater.Short(r.Version)}に更新" : "更新を確認";
+        CheckBtn.SetResourceReference(BackgroundProperty, _release == null ? "Field" : "Accent");
+        CheckBtn.SetResourceReference(ForegroundProperty, _release == null ? "Fg" : "OnAccent");
+    }
+
+    bool _updating;
+    internal void ShowProgress(string text)
+    {
+        _updating = true;
+        CheckBtn.IsEnabled = false;
+        CheckBtn.Content = text;
+    }
+
+    internal void OfferUpdate(Release r, bool tell = true)
     {
         _release = r;
-        FitToolbar();
-        UpdateBtn.ToolTip = (r.Notes.Length > 0 ? r.Notes + "\n\n" : "") + (r.Url == null ? "ダウンロードページを開く" : "Hitomeを再起動して更新する");
-        if (!ViewerOpen) Toast((null, "新しいバージョンがあります"), ("上端", "メニューから更新"));
+        LookDot.Visibility = ViewLookDot.Visibility = Visibility.Visible;
+        LookBtn.ToolTip = ViewLookBtn.ToolTip = $"{Updater.Short(r.Version)}に更新できます";
+        if (!_updating) { CheckBtn.IsEnabled = true; ShowCheckBtn(); }
+        CheckBtn.ToolTip = (r.Notes.Length > 0 ? r.Notes + "\n\n" : "") + (r.Url == null ? "ダウンロードページを開く" : "Hitomeを再起動して更新する");
+        if (tell && !ViewerOpen) Toast((null, "新しいバージョンがあります"), ("右上", "設定から更新"));
     }
 
     async void Update_Click(object sender, RoutedEventArgs e)
     {
-        if (_release is not { } r) return;
+        if (_updating || _release is not { } r) return;
         if (r.Url == null || Environment.ProcessPath is not { } exe) { Launch(Updater.Page); return; }
-        UpdateBtn.IsEnabled = false;
-        UpdateBtn.Content = "更新中…";
+        ShowProgress("ダウンロード中…");
         try
         {
-            var bytes = await Updater.Download(r);
+            var bytes = await Updater.Download(r, p => ShowProgress($"ダウンロード中 {p}%"));
+            ShowProgress("再起動します…");
             await Task.Run(() => Updater.Swap(exe, bytes));
         }
         catch (Exception x)
         {
-            UpdateBtn.IsEnabled = true;
-            OfferUpdate(r with { Url = null }); // 書き込めない場所に置いてあるときなど。次に押したらページを開く
+            _updating = false;
+            OfferUpdate(r with { Url = null }, false); // 書き込めない場所に置いてあるときなど。次に押したらページを開く
             MessageBox.Show(this, $"自動で更新できませんでした。\n{x.Message}\n\nダウンロードページを開きます。", "Hitome", MessageBoxButton.OK, MessageBoxImage.Warning);
             Launch(Updater.Page);
             return;
@@ -385,6 +443,7 @@ public partial class MainWindow : Window
         var button = ViewerOpen ? ViewLookBtn : LookBtn;
         UpdateOpt.IsChecked = _s.CheckUpdates;
         AboutText.Text = $"Hitome {Updater.Current}";
+        ShowCheckBtn();
         Look.Closed -= LookClosed;
         Look.Closed += LookClosed;
         Look.PlacementTarget = at == PlacementMode.Bottom ? button : ViewerOpen ? View : Photos;
@@ -496,9 +555,9 @@ public partial class MainWindow : Window
         Empty.Visibility = Photos.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool none = _s.Roots.Count == 0;
         EmptyBtn.Visibility = none || (_all.Length == 0 && !Busy) ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = none ? "写真の入ったフォルダを追加してください\nサブフォルダの中まで、まとめて一覧できます"
+        EmptyText.Text = none ? "写真の入ったフォルダを追加\nサブフォルダもまとめて表示"
             : _all.Length > 0 && !_all.Any(p => (_s.Folder == null || Library.IsUnder(p.Path, _s.Folder)) && _rules.IsVisible(p.Dir))
-                ? "チェックを外したフォルダの写真は表示されません"
+                ? _s.Folder == null ? "すべてのフォルダが非表示" : "このフォルダは非表示"
             : Search.Text.Length > 0 ? "一致する写真がありません"
             : Busy ? "写真を探しています…"
             : _all.Length == 0 ? "表示できる写真が見つかりませんでした\nRAWファイルは対象外です" : "写真がありません";
@@ -671,6 +730,7 @@ public partial class MainWindow : Window
     /// <summary>画面の端に触れたら、隠してあるメニューやフォルダ一覧を引き出す。</summary>
     internal void PointerMoved(Point p, bool pressed)
     {
+        if (Updated.IsVisible) return; // お知らせの裏で、バーや一覧を動かさない
         if (ViewerOpen && (p - _lastMouse).Length >= 3) { _lastMouse = p; FadeChrome(true); }
         if (p.Y <= (_full ? 3 : 8) && !(ViewerOpen && pressed)) ShowBar(true);
         // 左端は、通り過ぎただけでは出さず、一瞬止まったら出す
@@ -844,7 +904,7 @@ public partial class MainWindow : Window
         m.Items.Add(new Separator());
         m.Items.Add(Item("このフォルダだけを表示", () => { if (Target is { } p) GoToFolder(p.Dir); }));
         m.Items.Add(new Separator());
-        m.Items.Add(Item("線の太さ・明るさ…", () => OpenLook(PlacementMode.MousePoint)));
+        m.Items.Add(Item("設定…", () => OpenLook(PlacementMode.MousePoint)));
         return m;
     }
 
@@ -1014,7 +1074,7 @@ public partial class MainWindow : Window
         if (p == null)
         {
             ListInfoPanel.Children.Clear();
-            var hint = new TextBlock { Text = "写真にマウスを乗せると、ここに情報が出ます", TextWrapping = TextWrapping.Wrap };
+            var hint = new TextBlock { Text = "カーソルで情報を表示", TextWrapping = TextWrapping.Wrap };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
             ListInfoPanel.Children.Add(hint);
             return;
@@ -1085,7 +1145,7 @@ public partial class MainWindow : Window
         _s.ShowExif = !_s.ShowExif;
         UpdateToggles();
         PlaceExif();
-        if (_s.ShowExif && _exif is { IsEmpty: true }) Toast((null, "この写真にはExifがありません"));
+        if (_s.ShowExif && _exif is { IsEmpty: true }) Toast((null, "Exifがありません"));
     }
 
     void UpdateToggles()
@@ -1095,7 +1155,7 @@ public partial class MainWindow : Window
         Mark(GridInfoBtn, _s.ShowInfo);
         bool none = _exif is { IsEmpty: true };
         ExifBtn.Opacity = none ? 0.45 : 1;
-        ExifBtn.ToolTip = none ? "この写真にはExifがありません" : "Exifを写真に重ねる (E)";
+        ExifBtn.ToolTip = none ? "Exifがありません" : "Exifを写真に重ねる (E)";
     }
 
     readonly System.Windows.Threading.DispatcherTimer _toast = new() { Interval = TimeSpan.FromSeconds(2.6) };
@@ -1166,7 +1226,7 @@ public partial class MainWindow : Window
         foreach (var b in new[] { BarPinBtn, ViewPinBtn })
         {
             b.Content = _s.TopBarPinned ? "\uE77A" : "\uE718";
-            b.ToolTip = _s.TopBarPinned ? "固定を外す。上端にマウスを当てると出ます" : "このバーを出したままにする";
+            b.ToolTip = _s.TopBarPinned ? "固定を外す。上端にマウスを当てると出ます" : "バーを固定";
         }
     }
     readonly DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -1345,6 +1405,12 @@ public partial class MainWindow : Window
 
     void OnKey(object sender, KeyEventArgs e)
     {
+        if (Updated.IsVisible && e.Key != Key.System)
+        {
+            if (e.Key is Key.Enter or Key.Escape or Key.Space) Updated.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+            return;
+        }
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F11) { ToggleFull(); e.Handled = true; return; }
         if (e.Key == Key.F5) { _loader.Retry(); Photos.Exifs.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }

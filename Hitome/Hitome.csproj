@@ -20,6 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.IO" />
+    <!-- 次に公開する版の変更点。Releaseの説明にも同じ文を使う -->
+    <EmbeddedResource Include="../CHANGES.md" LogicalName="CHANGES.md" />
     <InternalsVisibleTo Include="Hitome.Check" />
   </ItemGroup>
 </Project>

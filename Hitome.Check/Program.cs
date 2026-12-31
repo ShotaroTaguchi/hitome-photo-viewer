@@ -1236,6 +1236,12 @@ static class Program
         Check("変わったことだけを読みやすく出す", Updater.Summary("## 変更\r\n\r\n- **回転**に対応 ([#9](https://x.y/9))\r\n* `E` を修正\r\n\r\n---\r\n1. 入れ方") == "変更\n・回転に対応 (#9)\n・E を修正", Updater.Summary("- a\n---\nb"));
         Check("ハッシュ値の照合", Updater.Matches([1, 2, 3], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81") && !Updater.Matches([1, 2, 4], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
 
+        var steps = new List<int>();
+        var body = new byte[300_000]; Random.Shared.NextBytes(body);
+        var read = Updater.ReadAll(new MemoryStream(body), body.Length, steps.Add).GetAwaiter().GetResult();
+        Check("進み具合を伝えながら、全部を受け取る", read.SequenceEqual(body) && steps.Count > 2 && steps[^1] == 100 && steps.SequenceEqual(steps.Order()), string.Join(" ", steps));
+        Check("新しくなったときだけ知らせる", Updater.Raised(null, now) && Updater.Raised("1.10.0", now) && !Updater.Raised("1.11.0", now) && !Updater.Raised("1.12.0", now));
+
         var dir = Path.Combine(_work, "update");
         Directory.CreateDirectory(dir);
         var exe = Path.Combine(dir, "Hitome.exe");
@@ -1253,23 +1259,64 @@ static class Program
         var w = Open();
         w.AddRoots([photos]);
         Until(() => !w.Busy, 60000);
+        w.TellUpdated();
+        Check("初めて使う人には、更新のお知らせを出さない", !w.Updated.IsVisible);
+        w.Close();
+        var saved = Path.Combine(Settings.DataDir, "settings.json");
+        var old = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(saved))!.AsObject();
+        old.Remove("LastVersion"); // 1.13までの設定
+        File.WriteAllText(saved, old.ToJsonString());
+        w = Open();
+        Until(() => !w.Busy, 60000);
+        w.TellUpdated(); w.UpdateLayout();
+        Check("前の版から上げたら、お知らせを出す", w.Updated.IsVisible && w.LibraryCount > 0 && w.UpdatedText.Text.EndsWith("に更新しました") && w.ChangeList.Children.Count > 0, $"{w.UpdatedText.Text} / {w.ChangeList.Children.Count}行");
+        Shot(w, "59-updated");
+        w.ShowBar(false, false); MoveMouse(w, 600, 0); Pump(200);
+        Check("お知らせの裏では、バーを出さない", !w.BarShown);
+        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "59-updated-small");
+        w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+        Check("Escでも閉じる", !w.Updated.IsVisible);
+        w.Close();
+        w = Open();
+        Until(() => !w.Busy, 60000);
+        w.TellUpdated();
+        Check("次に開いたときは出さない", !w.Updated.IsVisible);
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "61-panel-check");
+        Check("パレットに確認のボタンがある", (string)w.CheckBtn.Content == "更新を確認", w.CheckBtn.Content);
+        w.Look.IsOpen = false; Pump(300);
         w.ShowBar(true, false);
-        Check("ふだんはボタンを出さない", !w.UpdateBtn.IsVisible);
+        Check("ふだんは点を付けない", !w.LookDot.IsVisible);
         MoveMouse(w, 600, 0); Pump(300); // バーを出したままにする
         w.OfferUpdate(new(new(99, 1, 0), at, "ab", "・写真の回転に対応"));
         Shot(w, "60-update");
-        Check("更新ボタンが出る", w.UpdateBtn.IsVisible && (string)w.UpdateBtn.Content == "99.1に更新" && ((string)w.UpdateBtn.ToolTip).StartsWith("・写真の回転に対応\n"), w.UpdateBtn.Content);
+        Check("パレットに点が付く", w.LookDot.IsVisible && ((string)w.LookBtn.ToolTip).StartsWith("99.1") && ((string)w.CheckBtn.ToolTip).StartsWith("・写真の回転に対応\n"), w.LookBtn.ToolTip);
         w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(400);
+        PanelShot(w, "61-panel");
+        Check("パレットのボタンも更新になる", (string)w.CheckBtn.Content == "99.1に更新", w.CheckBtn.Content);
+        w.Look.IsOpen = false;
+        w.Width = 640; w.UpdateLayout(); Pump(300);
+        Shot(w, "62-update-narrow");
+        Check("狭い窓でも、点と検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.LookBtn.TranslatePoint(new(w.LookBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
+        w.Width = 1360; w.UpdateLayout();
+        w.ShowProgress("ダウンロード中 40%");
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "63-panel-progress");
+        Check("更新中は、パレットに進み具合が出る", (string)w.CheckBtn.Content == "ダウンロード中 40%" && !w.CheckBtn.IsEnabled);
+        w.Look.IsOpen = false;
+        w.OpenViewer(0); Pump(300); w.ShowBar(true, false);
+        Shot(w, "64-view-dot");
+        Check("1枚表示のパレットにも点が付く", w.ViewLookDot.IsVisible);
+        w.Close();
+    }
+    static void PanelShot(MainWindow w, string name)
+    {
         var c = (FrameworkElement)w.Look.Child;
         var r = new RenderTargetBitmap((int)(c.ActualWidth * 2), (int)(c.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
         r.Render(c);
         var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r));
-        using (var fs = File.Create(Path.Combine(_work, "61-panel.png"))) e.Save(fs);
-        w.Look.IsOpen = false;
-        w.Width = 640; w.UpdateLayout(); Pump(300);
-        Shot(w, "62-update-narrow");
-        Check("狭い窓でも、更新ボタンと検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.UpdateBtn.TranslatePoint(new(w.UpdateBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
-        w.Close();
+        using var fs = File.Create(Path.Combine(_work, name + ".png"));
+        e.Save(fs);
     }
 
     /// <summary>READMEに載せる画像。</summary>
