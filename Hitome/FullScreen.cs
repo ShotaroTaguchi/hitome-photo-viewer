@@ -21,6 +21,8 @@ sealed class FullScreen(Window window)
     [DllImport("user32.dll")] static extern bool GetWindowPlacement(nint h, ref Placement p);
     [DllImport("user32.dll")] static extern bool SetWindowPlacement(nint h, ref Placement p);
     [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint h, int flags);
+    [DllImport("user32.dll")] static extern nint MonitorFromRect(ref Rect r, int flags);
+    [DllImport("user32.dll")] static extern int GetDpiForWindow(nint h);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(nint m, ref MonitorInfo i);
     [DllImport("user32.dll")] static extern bool GetClientRect(nint h, out Rect r);
     [DllImport("user32.dll")] static extern int MapWindowPoints(nint from, nint to, ref Rect r, int n);
@@ -35,7 +37,7 @@ sealed class FullScreen(Window window)
 
     Placement _place;
     Rect _rect;
-    nint _style;
+    nint _style, _monitor;
 
     /// <summary>枠なしで広がっている。</summary>
     public bool On { get; private set; }
@@ -45,6 +47,8 @@ sealed class FullScreen(Window window)
     public Action? Toggling;
     /// <summary>動作確認用。常に表示するタスクバーが下端にあるものとして扱う高さ(px)。</summary>
     internal static int TestTaskbar;
+    /// <summary>動作確認用。画面外に置いた窓を、画面内へ戻さない。</summary>
+    internal static bool TestOffscreen;
 
     public void Set(bool on, bool cover)
     {
@@ -77,7 +81,7 @@ sealed class FullScreen(Window window)
                 _place.Show = 1; // 最大化も枠なしで扱うので、戻る先はその前の窓
                 SetWindowPlacement(h, ref _place);
             }
-            else Move(h, _rect);
+            else Move(h, Reachable(_rect) ? _rect : Inside(h, _rect)); // 広げている間に、元のモニターが外されていることがある
         }
         DwmSetWindowAttribute(h, 3, ref restore, 4);
     }
@@ -92,10 +96,44 @@ sealed class FullScreen(Window window)
         if (!now.Equals(to)) Move(h, to);
     }
 
+    /// <summary>広げたまま別のモニターへ移ったとき(Win+Shift+矢印など)、その画面に合わせる。</summary>
+    public void Follow()
+    {
+        var h = new WindowInteropHelper(window).Handle;
+        if (On && h != 0 && window.WindowState != WindowState.Minimized && MonitorFromWindow(h, 2) != _monitor) Refit();
+    }
+
+    /// <summary>窓が作業域に収まるようにする。小さい画面や、モニターの構成が変わった後でも、題名の帯に手が届く。</summary>
+    public void KeepInside()
+    {
+        var h = new WindowInteropHelper(window).Handle;
+        if (h == 0 || On || TestOffscreen) return;
+        GetWindowRect(h, out var r);
+        var to = Inside(h, r);
+        if (!r.Equals(to)) Move(h, to);
+    }
+
+    /// <summary>題名の帯が、いまあるモニターのどれかに見えているか。</summary>
+    static bool Reachable(Rect r)
+    {
+        var strip = new Rect { L = r.L + 60, T = r.T + 8, R = Math.Max(r.L + 61, r.R - 160), B = r.T + 24 };
+        return TestOffscreen || MonitorFromRect(ref strip, 0) != 0;
+    }
+
+    static Rect Inside(nint h, Rect r)
+    {
+        var m = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        GetMonitorInfo(MonitorFromRect(ref r, 0) is var at && at != 0 ? at : MonitorFromWindow(h, 2), ref m);
+        // 左右と下には見えない枠がある。画面の端に付けた窓を、起動のたびにずらさないための余り
+        int slack = 8 * Math.Max(96, GetDpiForWindow(h)) / 96, w = Math.Min(r.R - r.L, m.Work.R - m.Work.L + slack * 2), t = Math.Min(r.B - r.T, m.Work.B - m.Work.T + slack);
+        int x = Math.Clamp(r.L, m.Work.L - slack, m.Work.R + slack - w), y = Math.Clamp(r.T, m.Work.T, m.Work.B + slack - t);
+        return new() { L = x, T = y, R = x + w, B = y + t };
+    }
+
     Rect Area(nint h)
     {
         var m = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        GetMonitorInfo(MonitorFromWindow(h, 2), ref m);
+        GetMonitorInfo(_monitor = MonitorFromWindow(h, 2), ref m);
         if (Cover) return m.Monitor;
         var r = m.Work;
         if (TestTaskbar > 0) { r = m.Monitor; r.B -= TestTaskbar; return r; }
@@ -130,5 +168,14 @@ sealed class FullScreen(Window window)
         source?.RemoveHook(Hold);
     }
 
-    static void Move(nint h, Rect r) => SetWindowPos(h, 0, r.L, r.T, r.R - r.L, r.B - r.T, Changed);
+    static void Move(nint h, Rect r)
+    {
+        // 拡大率の違うモニターへ移ると、途中で大きさを直されることがある。そのときは、移った先でもう一度合わせる
+        for (int i = 0; i < 2; i++)
+        {
+            GetWindowRect(h, out var now);
+            if (i > 0 && now.Equals(r)) return;
+            SetWindowPos(h, 0, r.L, r.T, r.R - r.L, r.B - r.T, Changed);
+        }
+    }
 }

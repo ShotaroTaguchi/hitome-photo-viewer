@@ -3,7 +3,7 @@ using System.Windows.Media.Imaging;
 namespace Hitome;
 
 /// <summary>ディスク上のサムネイル。</summary>
-sealed class ThumbStore
+sealed partial class ThumbStore
 {
     public const int LongEdge = 640;
     static string Root => Path.Combine(Settings.DataDir, "thumbs");
@@ -26,6 +26,7 @@ sealed class ThumbStore
             try { return Imaging.Decode(path, 0, size == ThumbSize.Small ? ThumbLoader.SmallPx : 0, BitmapCreateOptions.IgnoreColorProfile); }
             catch { } // 壊れたキャッシュは作り直す
         }
+        if (p.Cloud) throw new IOException(); // 作り直すには取り寄せが要る
         return Create(p);
     }
 
@@ -42,12 +43,15 @@ sealed class ThumbStore
             using (var fs = File.Create(tmp)) enc.Save(fs);
             File.Move(tmp, path, true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch // 空き容量がないなど。写真は読めているので、保存だけを諦める
         {
             try { File.Delete(tmp); } catch { }
         }
         return b;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[0-9A-F]{40}\.jpg(\.[0-9a-f]{32}\.tmp)?$")]
+    private static partial System.Text.RegularExpressions.Regex Ours();
 
     /// <summary>もう存在しない写真のサムネイルを片付ける。</summary>
     public void Prune(Photo[] live, CancellationToken ct)
@@ -59,6 +63,7 @@ sealed class ThumbStore
             foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
             {
                 ct.ThrowIfCancellationRequested();
+                if (!Ours().IsMatch(Path.GetFileName(f))) continue; // 自分で作ったもの以外は、何があっても消さない
                 if (keys.Contains(Path.GetFileNameWithoutExtension(f))) continue;
                 if (f.EndsWith(".tmp") && DateTime.UtcNow - File.GetLastWriteTimeUtc(f) < TimeSpan.FromHours(1)) continue;
                 try { File.Delete(f); } catch { }
@@ -97,7 +102,7 @@ sealed class ThumbLoader
     readonly object _lock = new();
     readonly Dictionary<string, LinkedListNode<Entry>> _map = [];
     readonly LinkedList<Entry> _lru = new();
-    readonly HashSet<string> _busy = [], _failed = [];
+    readonly HashSet<string> _busy = [], _failed = [], _absent = []; // _absent: オンラインのみで、保存済みのサムネイルもない
     Queue<Req> _queue = new();
     long _bytes, _max = BaseBytes;
 
@@ -131,6 +136,9 @@ sealed class ThumbLoader
 
     public bool Failed(Photo p) { lock (_lock) return _failed.Contains(p.Key); }
 
+    /// <summary>読めなかった写真を、もう一度試せるようにする。</summary>
+    public void Retry() { lock (_lock) { _failed.Clear(); _absent.Clear(); } }
+
     /// <summary>必要なものを優先順に渡す。前回の待ち行列は捨てる(速いスクロールで無駄に読まない)。</summary>
     public void Want(IReadOnlyCollection<Photo> visible, IEnumerable<Photo> ahead, ThumbSize size)
     {
@@ -146,7 +154,8 @@ sealed class ThumbLoader
             {
                 var r = new Req(p, size);
                 if (_map.TryGetValue(r.Key, out var n)) { _lru.Remove(n); _lru.AddFirst(n); }
-                else if (!p.Cloud && !_busy.Contains(r.Key) && !_failed.Contains(p.Key)) _queue.Enqueue(r);
+                else if (p.Cloud && (size >= ThumbSize.Large || _absent.Contains(p.Key))) return; // 中身は取り寄せない
+                else if (!_busy.Contains(r.Key) && !_failed.Contains(p.Key)) _queue.Enqueue(r);
             }
             // 大きい画像は読むのに時間がかかるので、何も無い枠には先に保存済みのサムネイルを出す
             if (size >= ThumbSize.Large) foreach (var p in visible) if (Any(p) == null) Add(p, ThumbSize.Normal);
@@ -172,6 +181,7 @@ sealed class ThumbLoader
             }
             BitmapSource? b = null;
             bool retry = false;
+            if (r.Photo.Cloud && !_store.Exists(r.Photo)) { lock (_lock) { _busy.Remove(r.Key); _absent.Add(r.Photo.Key); } continue; }
             try { b = _store.Load(r.Photo, r.Size); }
             catch (IOException) { retry = true; }
             catch { }

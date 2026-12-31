@@ -48,12 +48,48 @@ public sealed class Settings
 
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? new(); }
-        catch { return new(); }
+        for (int i = 0; ; i++)
+        {
+            try { return (JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? new()).Checked(); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // ほかのソフトが使っている間は少し待つ。それでも読めなければ、元の設定を既定値で上書きしない
+                if (i >= 5) return new() { _unread = true };
+                Thread.Sleep(100);
+            }
+            catch
+            {
+                try { File.Copy(FilePath, FilePath + ".bad", true); } catch { } // 壊れた設定は、手で戻せるように残す
+                return new();
+            }
+        }
+    }
+    bool _unread;
+
+    /// <summary>手での編集や版の違いで入りうる、扱えない値を直す。</summary>
+    Settings Checked()
+    {
+        var d = new Settings();
+        Roots = (Roots ?? []).Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r)).ToList();
+        FolderRules ??= [];
+        if (!Enum.IsDefined(Sort)) Sort = d.Sort;
+        if (!Enum.IsDefined(Group)) Group = d.Group;
+        if (!Enum.IsDefined(Theme)) Theme = d.Theme;
+        static double Or(double v, double min, double max, double other) => v >= min && v <= max ? v : other;
+        RowHeight = Or(RowHeight, 1, 1e6, d.RowHeight);
+        Gap = Or(Gap, 0, 1000, d.Gap);
+        TileGap = Or(TileGap, 0, 1000, d.TileGap);
+        Width = Or(Width, 1, 1e5, d.Width);
+        Height = Or(Height, 1, 1e5, d.Height);
+        Left = Or(Left, -1e6, 1e6, double.NaN);
+        Top = Or(Top, -1e6, 1e6, double.NaN);
+        return this;
     }
 
     public void Save()
     {
+        if (_unread) return;
         try
         {
             Directory.CreateDirectory(DataDir);

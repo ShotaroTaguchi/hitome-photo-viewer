@@ -207,6 +207,7 @@
 
   <!-- フォルダ一覧の行 -->
   <Style x:Key="FolderItem" TargetType="ListBoxItem">
+    <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="ToolTip" Value="{Binding Path}"/>

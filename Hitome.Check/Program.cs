@@ -56,6 +56,7 @@ static class Program
         else if (part == "wall") WallMenu(photos);
         else if (part == "side") SideTab(photos);
         else if (part == "input") Input(photos);
+        else if (part == "safe") Safe(photos);
         else Large(many);
         Console.WriteLine(_fail == 0 ? "すべて成功" : $"{_fail}件失敗");
         return _fail;
@@ -74,6 +75,7 @@ static class Program
 
     static MainWindow Open()
     {
+        FullScreen.TestOffscreen = true;
         var w = new MainWindow { ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 1360, Height = 860 };
         w.Show();
         return w;
@@ -544,6 +546,7 @@ static class Program
     {
         Console.WriteLine("-- 全画面の切り替え");
         var w = Open();
+        FullScreen.TestOffscreen = false;
         w.AddRoots([root]);
         Until(() => !w.Busy, 60000);
         w.Left = 60; w.Top = 40;
@@ -619,6 +622,24 @@ static class Program
         Check("そこから元の窓に戻れて、窓が見えている", bounds == Now() && Visible(w), $"{bounds} → {Now()}");
         w.Close();
         Check("窓に戻して閉じたら、次は窓で開く", !Settings.Load().Maximized);
+
+        // 小さい画面や、外されたモニターに置いていた場合
+        bool Inside(MainWindow x) => SystemParameters.WorkArea is var a && x.Left > -10 && x.Top >= -0.1 && x.Left + x.ActualWidth < a.Right + 10 && x.Top + x.ActualHeight < a.Bottom + 10;
+        foreach (var (name, left, top, width, height) in new[] { ("画面より大きい窓", double.NaN, double.NaN, 5000.0, 4000.0), ("右下にはみ出した窓", SystemParameters.PrimaryScreenWidth - 150, SystemParameters.PrimaryScreenHeight - 80, 1200.0, 800.0) })
+        {
+            var s = Settings.Load();
+            (s.Left, s.Top, s.Width, s.Height) = (left, top, width, height);
+            s.Save();
+            w = new MainWindow { ShowInTaskbar = false, ShowActivated = false };
+            w.Show(); Pump(300);
+            Check(name + "は、画面に収めて開く", Inside(w), $"{w.Left:0},{w.Top:0} {w.ActualWidth:0}x{w.ActualHeight:0}");
+            if (width > 4000) { w.Close(); continue; }
+            w.Left = -20000; Pump(200);
+            w.Maximize(); Pump(400);
+            w.RestoreWindow(); Pump(400);
+            Check("広げている間にモニターが外れても、窓は画面内に戻る", Inside(w) && Visible(w), $"{w.Left:0},{w.Top:0} {w.ActualWidth:0}x{w.ActualHeight:0}");
+            w.Close();
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -711,6 +732,133 @@ static class Program
         Until(() => w.View.ScreenReady); Pump(200);
         Check("閉じて開き直すと全体表示", w.View.IsFit);
         w.Close();
+    }
+
+    /// <summary>壊れた設定、つながっていないフォルダ、読めない写真など、ほかの人の環境で起きそうなこと。</summary>
+    static void Safe(string photos)
+    {
+        Console.WriteLine("-- 壊れにくさ");
+        var file = Path.Combine(Settings.DataDir, "settings.json");
+        Directory.CreateDirectory(Settings.DataDir);
+        File.WriteAllText(file, """{ "Roots": null, "FolderRules": null, "Sort": 99, "Group": -1, "Theme": 7, "Gap": "NaN", "RowHeight": "Infinity", "Width": -5 }""");
+        Open().Close();
+        Check("扱えない値の設定でも起動する", Settings.Load() is { Sort: SortMode.Newest, Gap: 4 });
+        File.WriteAllText(file, "{ \"Roots\": [\"C:");
+        Check("壊れた設定は退避する", Settings.Load().Roots.Count == 0 && File.Exists(file + ".bad"));
+        File.WriteAllText(file, """{ "Roots": ["C:\\\\keepme"] }""");
+        Settings locked;
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None)) locked = Settings.Load();
+        locked.Save();
+        Check("設定を読めなかったときは、上書きしない", File.ReadAllText(file).Contains("keepme"));
+        File.Delete(file);
+
+        var root = Path.Combine(_work, "safe");
+        if (Directory.Exists(root)) Directory.Delete(root, true); // この確認で作ったコピーだけが入っている
+        string a = Path.Combine(root, "A"), b = Path.Combine(root, "B"), none = Path.Combine(root, "C");
+        foreach (var d in new[] { a, b, none, Path.Combine(a, "sub") }) Directory.CreateDirectory(d);
+        var src = Directory.GetFiles(Path.Combine(photos, "2024"), "*.jpg", SearchOption.AllDirectories);
+        for (int i = 0; i < 3; i++) File.Copy(src[i], Path.Combine(a, $"a{i}.jpg"));
+        File.Copy(src[3], Path.Combine(a, "sub", "s.jpg"));
+        File.Copy(src[4], Path.Combine(b, "b.jpg"));
+
+        // 写真のないフォルダ
+        var w = Open();
+        w.AddRoots([none]);
+        Until(() => !w.Busy);
+        Check("写真のないフォルダでも、探し終わったと分かる", w.EmptyText.Text.Contains("見つかりませんでした") && w.EmptyBtn.IsVisible, w.EmptyText.Text.Replace('\n', ' '));
+
+        // 自分の上位を指すリンク
+        Process.Start(new ProcessStartInfo("cmd", $"/c mklink /J \"{Path.Combine(a, "sub", "loop")}\" \"{a}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+        w.AddRoots([a, b]);
+        Until(() => !w.Busy);
+        Check("上位を指すリンクで写真が増えない", w.LibraryCount == 5, w.LibraryCount);
+        Directory.Delete(Path.Combine(a, "sub", "loop"));
+
+        // フォルダが一時的に見えなくなり、また戻る
+        Directory.Move(b, b + "_off");
+        Key(w, System.Windows.Input.Key.F5); Pump(200); Until(() => !w.Busy);
+        Check("つながっていないフォルダの写真は、索引に残る", w.LibraryCount == 5, w.LibraryCount);
+        Directory.Move(b + "_off", b);
+        Key(w, System.Windows.Input.Key.F5); Pump(200); Until(() => !w.Busy);
+        File.Copy(src[5], Path.Combine(b, "b2.jpg"));
+        Check("戻った後に増えた写真も、自動で出る", Until(() => w.LibraryCount == 6, 8000), w.LibraryCount);
+        Until(() => !w.Busy);
+
+        // 選んでいたフォルダの名前が変わる
+        w.GoToFolder(Path.Combine(a, "sub")); Pump(100);
+        int one = w.Photos.Items.Count;
+        Directory.Move(Path.Combine(a, "sub"), Path.Combine(a, "sub2"));
+        Check("選んでいたフォルダがなくなったら、全部の表示に戻る", one == 1 && Until(() => w.Photos.Items.Count == 6, 8000), $"{one} → {w.Photos.Items.Count}");
+
+        // 絞り込みの解除
+        w.Search.Text = "b2.jpg"; Pump(400);
+        int hit = w.Photos.Items.Count;
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
+        Check("一覧のEscで絞り込みを解除", hit == 1 && w.Photos.Items.Count == 6, $"{hit} → {w.Photos.Items.Count}");
+
+        // 読めない写真は、読めるようになったら出る
+        var bad = Path.Combine(b, "bad.jpg");
+        var bytes = File.ReadAllBytes(src[6]);
+        var time = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.WriteAllBytes(bad + ".part", new byte[bytes.Length]); File.SetLastWriteTimeUtc(bad + ".part", time); File.Move(bad + ".part", bad);
+        Until(() => w.LibraryCount == 7, 8000); Until(() => !w.Busy);
+        Photo Bad() => w.Photos.Items[w.Photos.IndexOf(bad)];
+        bool broken = Bad() is { HasMeta: true, W: 0 };
+        File.WriteAllBytes(bad, bytes); File.SetLastWriteTimeUtc(bad, time); // 大きさも日時も同じまま、中身だけ読めるようになった
+        Pump(300); Key(w, System.Windows.Input.Key.F5); Pump(200); Until(() => !w.Busy);
+        Check("読めなかった写真を、F5で読み直す", broken && Until(() => Bad().W > 0, 5000), $"{Bad().W}x{Bad().H}");
+
+        // 一覧でのダブルクリック
+        w.OpenViewer(0); Until(() => w.View.ScreenReady);
+        void Press(int n)
+        {
+            var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent };
+            typeof(MouseButtonEventArgs).GetField("_count", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(e, n);
+            w.View.RaiseEvent(e);
+        }
+        Press(2); Pump(100);
+        Check("一覧のダブルクリックでは拡大しない", w.View.IsFit);
+        Press(1); Press(2); Pump(100);
+        Check("1枚表示のダブルクリックでは拡大する", !w.View.IsFit);
+        w.View.Fit(); Pump(700);
+
+        // 寸法をまだ読んでいない写真を拡大して、戻す
+        var raw = w.Photos.Items[0];
+        w.View.Show(new Photo(raw.Path, raw.Size, raw.MtimeUtc, false), null, null);
+        Until(() => w.View.ScreenReady); Pump(100);
+        var fit = w.View.VisibleRect;
+        w.View.ZoomBy(3); Pump(700);
+        double wide = w.View.ImageWidth;
+        Until(() => w.View.FullReady); Pump(100);
+        Check("寸法が分からなくても、原寸に替わるときに跳ばない", w.View.FullReady && Math.Abs(w.View.ImageWidth / wide - 1) < 0.01, $"{wide:0} → {w.View.ImageWidth:0}");
+        w.View.Fit(); Pump(900);
+        Check("全体表示に戻すと元の大きさ", Math.Abs(w.View.VisibleRect.Width / fit.Width - 1) < 0.01, $"{fit.Width:0} → {w.View.VisibleRect.Width:0}");
+        w.CloseViewer();
+
+        w.Search.Text = "b2.jpg"; Pump(400);
+        w.ShowBar(true, false);
+        w.OpenViewer(0); Pump(1000);
+        Check("絞り込みの案内は、1枚表示には出さない", w.ToastBox.Opacity == 0, w.ToastBox.Opacity);
+        w.CloseViewer();
+        w.Close();
+
+        // 自分で作っていないファイルは消さない
+        var mine = Path.Combine(Settings.DataDir, "thumbs", "photo.jpg");
+        var old = Path.Combine(Settings.DataDir, "thumbs", new string('A', 40) + ".jpg");
+        File.Copy(src[0], mine); File.Copy(src[0], old);
+        new ThumbStore().Prune([], default);
+        Check("サムネイル以外のファイルは消さない", File.Exists(mine) && !File.Exists(old));
+
+        // 索引の日時が壊れている
+        var index = Path.Combine(Settings.DataDir, "index.bin");
+        using (var x = new BinaryWriter(File.Create(index))) { x.Write(0x48544D31); x.Write(1); x.Write(Path.Combine(a, "a0.jpg")); x.Write(1L); x.Write(long.MaxValue); x.Write(false); x.Write(true); x.Write(1); x.Write(1); x.Write((byte)1); x.Write(1L); }
+        w = Open();
+        Check("壊れた索引でも、読み直して一覧が出る", Until(() => !w.Busy && w.LibraryCount == 7, 15000), w.LibraryCount);
+        w.Close();
+
+        // 寸法の分からない写真を、原寸のまま抱えない
+        var big = Imaging.Load(new Photo(src[0], 1, 1, false) { HasMeta = true }, 200, 200);
+        Check("寸法が未確認でも縮小される", Math.Max(big.PixelWidth, big.PixelHeight) <= 200, $"{big.PixelWidth}x{big.PixelHeight}");
     }
 
     static void Large(string root)
