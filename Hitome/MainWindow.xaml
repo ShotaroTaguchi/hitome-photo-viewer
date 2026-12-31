@@ -129,10 +129,12 @@
               <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
             </StackPanel>
             <Button x:Name="ViewFullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" ToolTip="全画面 (F11)" Click="Full_Click"/>
+            <Button x:Name="ViewLookBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE790;" ToolTip="線の太さ・明るさ" Click="Look_Click" Margin="8,0,0,0"/>
+            <Slider x:Name="ZoomSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="拡大 (ホイール)。左端で全体表示" Focusable="False" IsMoveToPointEnabled="True"/>
             <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
             <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="Exif_Click" Margin="4,0,0,0"/>
-            <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click"/>
-            <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click" Margin="8,0,0,0"/>
+            <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click" Margin="8,0,0,0"/>
             <TextBlock x:Name="ViewName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" VerticalAlignment="Center" Margin="8,0,0,3"/>
             <TextBlock x:Name="ViewSub" Foreground="{DynamicResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,2,0,3"/>
           </DockPanel>
@@ -149,8 +151,6 @@
     <Popup x:Name="Look" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
       <Border Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="16" Width="272">
         <StackPanel>
-          <DockPanel><TextBlock x:Name="SizeLabel" DockPanel.Dock="Right" Foreground="{DynamicResource Sub}"/><TextBlock Text="写真の大きさ"/></DockPanel>
-          <Slider x:Name="LookSize" Margin="0,4,0,16" Focusable="False" IsMoveToPointEnabled="True"/>
           <DockPanel><TextBlock x:Name="GapLabel" DockPanel.Dock="Right" Foreground="{DynamicResource Sub}"/><TextBlock Text="線の太さ"/></DockPanel>
           <Slider x:Name="GapSlider" Margin="0,4,0,16" Maximum="40" TickFrequency="1" IsSnapToTickEnabled="True" Focusable="False" IsMoveToPointEnabled="True" ToolTip="Ctrl+Shift+ホイール"/>
           <TextBlock Text="明るさ" Margin="0,0,0,8"/>

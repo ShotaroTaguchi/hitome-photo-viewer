@@ -90,7 +90,7 @@ public partial class MainWindow : Window
         Photos.ContextMenu = PhotoMenu();
         Photos.ContextMenuOpening += (_, e) => { if (Photos.HitTest(Mouse.GetPosition(Photos)) < 0) e.Handled = true; };
         Photos.ContextMenu.Items.Add(new Separator());
-        Photos.ContextMenu.Items.Add(Item("大きさ・線の太さ・明るさ…", () => OpenLook(PlacementMode.MousePoint)));
+        Photos.ContextMenu.Items.Add(Item("線の太さ・明るさ…", () => OpenLook(PlacementMode.MousePoint)));
         View.ContextMenu = PhotoMenu();
         MenuItem exifItem = Item("Exifを写真に重ねる", ToggleExif, "E"), infoItem = Item("情報パネル", ToggleInfo, "I");
         View.ContextMenu.Items.Insert(0, exifItem);
@@ -100,6 +100,12 @@ public partial class MainWindow : Window
         View.Changed += () => { UpdateViewerText(); PlaceExif(); };
         View.Moved += PlaceExif;
         Toolbar.SizeChanged += (_, _) => FitToolbar();
+        ViewTools.SizeChanged += (_, _) =>
+        {
+            ZoomSlider.Width = ViewTools.ActualWidth < 700 ? 72 : 110;
+            ZoomSlider.Visibility = ViewTools.ActualWidth >= 640 ? Visibility.Visible : Visibility.Collapsed;
+        };
+        ZoomSlider.ValueChanged += (_, e) => { if (!_syncZoom) View.ZoomTo(Math.Exp(e.NewValue)); };
 
         Bar.Scroll += (_, e) =>
         {
@@ -108,9 +114,8 @@ public partial class MainWindow : Window
         };
         Bar.LostMouseCapture += (_, _) => ScrubLabel.Visibility = Visibility.Collapsed;
         // 大きさは比率で感じるので、つまみの位置は対数で割り当てる
-        SizeSlider.Minimum = LookSize.Minimum = Math.Log(PhotoGrid.MinSize);
-        foreach (var slider in new[] { SizeSlider, LookSize })
-            slider.ValueChanged += (_, e) => { if (!_syncSize) { Photos.RowHeight = Math.Exp(e.NewValue); SyncSize(); } };
+        SizeSlider.Minimum = Math.Log(PhotoGrid.MinSize);
+        SizeSlider.ValueChanged += (_, e) => { if (!_syncSize) { Photos.RowHeight = Math.Exp(e.NewValue); SyncSize(); } };
         Photos.SizeChanged += (_, _) => SyncSize();
         GapSlider.ValueChanged += (_, _) => SetGap(GapSlider.Value);
         Search.TextChanged += (_, _) =>
@@ -139,7 +144,7 @@ public partial class MainWindow : Window
         FolderList.PreviewKeyDown += FolderList_KeyDown;
         FolderList.PreviewMouseRightButtonUp += FolderList_RightClick;
 
-        _idle.Tick += (_, _) => { if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
+        _idle.Tick += (_, _) => { if (Look.IsOpen || ZoomSlider.IsMouseCaptureWithin) return; if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
         PreviewMouseWheel += (_, e) =>
         {
             bool size = Keyboard.Modifiers == ModifierKeys.Control, gap = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
@@ -220,7 +225,7 @@ public partial class MainWindow : Window
         ViewText.Visibility = If(w >= 920);
         SearchBox.Width = w < 700 ? 140 : 248;
         SizeSlider.Width = w < 700 ? 72 : 110;
-        // 大きさは右のパネルから、フォルダ名は左の一覧から分かるので、先に省く
+        // 大きさはCtrl+ホイールで変えられ、フォルダ名は左の一覧から分かるので、先に省く
         SizeSlider.Visibility = TitleBox.Visibility = If(w >= 640);
         GridExifBtn.Visibility = FullBtn.Visibility = If(w >= 480);
         if (_release is not { } r) return;
@@ -315,11 +320,11 @@ public partial class MainWindow : Window
     void SyncSize()
     {
         _syncSize = true;
-        SizeSlider.Maximum = LookSize.Maximum = Math.Log(Math.Max(PhotoGrid.MinSize * 1.5, Photos.MaxSize));
-        SizeSlider.Value = LookSize.Value = Math.Log(Math.Min(Photos.RowHeight, Photos.MaxSize));
+        SizeSlider.Maximum = Math.Log(Math.Max(PhotoGrid.MinSize * 1.5, Photos.MaxSize));
+        SizeSlider.Value = Math.Log(Math.Min(Photos.RowHeight, Photos.MaxSize));
         _syncSize = false;
         _s.RowHeight = Photos.RowHeight;
-        SizeLabel.Text = Photos.SizeText;
+        SizeSlider.ToolTip = $"写真の大きさ (Ctrl+ホイール)  {Photos.SizeText}";
     }
 
     bool _crossed;
@@ -363,13 +368,14 @@ public partial class MainWindow : Window
     {
         (_s.Theme switch { ThemeChoice.Light => LightOpt, ThemeChoice.Auto => AutoOpt, _ => DarkOpt }).IsChecked = true;
         SyncSize();
+        var button = ViewerOpen ? ViewLookBtn : LookBtn;
         UpdateOpt.IsChecked = _s.CheckUpdates;
         AboutText.Text = $"Hitome {Updater.Current}";
         Look.Closed -= LookClosed;
         Look.Closed += LookClosed;
-        Look.PlacementTarget = at == PlacementMode.Bottom ? LookBtn : Photos;
+        Look.PlacementTarget = at == PlacementMode.Bottom ? button : Photos;
         Look.Placement = at;
-        Look.HorizontalOffset = at == PlacementMode.Bottom ? LookBtn.ActualWidth - 272 : 0;
+        Look.HorizontalOffset = at == PlacementMode.Bottom ? button.ActualWidth - 272 : 0;
         Look.VerticalOffset = at == PlacementMode.Bottom ? 6 : 0;
         Look.IsOpen = true;
     }
@@ -922,6 +928,7 @@ public partial class MainWindow : Window
     internal void CloseViewer()
     {
         if (!ViewerOpen) return;
+        Look.IsOpen = false;
         if (_coverInViewer) ToggleFull();
         _idle.Stop();
         Viewer.Cursor = null;
@@ -940,9 +947,16 @@ public partial class MainWindow : Window
         Photos.Focus();
     }
 
+    bool _syncZoom;
     void UpdateViewerText()
     {
         if (_shown is not { } p) return;
+        _syncZoom = true;
+        var (min, max, now) = View.ZoomRange;
+        (ZoomSlider.Minimum, ZoomSlider.Maximum) = (min, max);
+        ZoomSlider.Value = now;
+        ZoomSlider.IsEnabled = !_gone;
+        _syncZoom = false;
         ViewName.Text = p.Name;
         ViewSub.Text = (_gone ? "" : $"{_index + 1:N0} / {Photos.Items.Count:N0}   ·   ") + $"{p.Date:yyyy/MM/dd HH:mm}   ·   {Folders.Relative(p.Dir, _s.Roots)}";
         ZoomBtn.Content = View.IsFit ? "全体" : $"{View.ZoomPercent:0}%";
@@ -1105,7 +1119,7 @@ public partial class MainWindow : Window
         Photos.Wall = wall;
         WinBtns.Visibility = wall ? Visibility.Visible : Visibility.Collapsed;
         Toolbar.Margin = new(8, 0, wall ? 0 : 12, 0);
-        ViewTools.Margin = new(8, 0, _full ? 0 : 12, 0);
+        ViewTools.Margin = new(8, 0, _full ? 0 : 56, 0); // 窓では、一覧にだけある固定ボタンの分を空けて位置を揃える
         ViewWinBtns.Visibility = _full ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in new[] { FullBtn, ViewFullBtn })
         {
@@ -1115,7 +1129,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
-    bool BarInUse => ViewerOpen ? (Mouse.Captured is System.Windows.Media.Visual c && ViewBar.IsAncestorOf(c)) || (PointerIn is { } q && q.Y < ViewBar.ActualHeight + 16) : Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
+    bool BarInUse => ViewerOpen ? Look.IsOpen || (Mouse.Captured is System.Windows.Media.Visual c && ViewBar.IsAncestorOf(c)) || (PointerIn is { } q && q.Y < ViewBar.ActualHeight + 16) : Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
         || (PointerIn is { } p ? p.Y < TopBar.ActualHeight + 16 : InTitleBar(CursorAt()));
 
     /// <summary>固定していないメニューを、上端から引き出す(しまう)。</summary>

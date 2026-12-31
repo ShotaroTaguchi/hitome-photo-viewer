@@ -35,6 +35,11 @@ sealed class PhotoView : FrameworkElement
     public event Action? Moved;
     public double ZoomPercent => _toScale * 100;
     public bool IsFit => _fit;
+    /// <summary>倍率のつまみ用。どちらも対数で、感じる大きさに合わせる。</summary>
+    internal (double Min, double Max, double Now) ZoomRange
+    {
+        get { double fit = FitScale; return (Math.Log(fit), Math.Log(Math.Max(8, fit)), Math.Log(_fit ? fit : _toScale)); }
+    }
     /// <summary>画面に見えている写真の範囲。</summary>
     public Rect VisibleRect
     {
