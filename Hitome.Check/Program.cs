@@ -57,6 +57,7 @@ static class Program
         else if (part == "side") SideTab(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
+        else if (part == "update") Update(photos);
         else Large(many);
         Console.WriteLine(_fail == 0 ? "すべて成功" : $"{_fail}件失敗");
         return _fail;
@@ -859,6 +860,57 @@ static class Program
         // 寸法の分からない写真を、原寸のまま抱えない
         var big = Imaging.Load(new Photo(src[0], 1, 1, false) { HasMeta = true }, 200, 200);
         Check("寸法が未確認でも縮小される", Math.Max(big.PixelWidth, big.PixelHeight) <= 200, $"{big.PixelWidth}x{big.PixelHeight}");
+    }
+
+    /// <summary>更新の判定と入れ替え。GitHubにはつながない。</summary>
+    static void Update(string photos)
+    {
+        Console.WriteLine("-- 更新");
+        const string at = "https://github.com/ShotaroTaguchi/hitome-photo-viewer/releases/download/v1.12.0/Hitome.exe";
+        string Json(string tag, string name = "Hitome.exe", string url = at, string digest = "\"sha256:ab\"") =>
+            $$"""{ "tag_name": "{{tag}}", "assets": [ { "name": "{{name}}", "browser_download_url": "{{url}}", "digest": {{digest}} } ] }""";
+        var now = new Version(1, 11, 0);
+        Check("新しい版を見つける", Updater.Parse(Json("v1.12.0"), now) is { Url: at, Sha256: "ab" });
+        Check("1.9より1.12を新しいとみなす", Updater.Parse(Json("v1.12.0"), new(1, 9, 9)) != null);
+        Check("同じ版や古い版では出さない", Updater.Parse(Json("v1.11.0"), now) == null && Updater.Parse(Json("v1.11"), now) == null && Updater.Parse(Json("v1.9.0"), now) == null && Updater.Parse(Json("beta"), now) == null);
+        Check("別の場所のファイルや、照合できないものは自動で入れない", new[] { Json("v1.12.0", url: "https://example.com/Hitome.exe"), Json("v1.12.0", digest: "null"), Json("v1.12.0", name: "Hitome-net12.exe") }
+            .All(j => Updater.Parse(j, now) is { Url: null }));
+        Check("ハッシュ値の照合", Updater.Matches([1, 2, 3], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81") && !Updater.Matches([1, 2, 4], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
+
+        var dir = Path.Combine(_work, "update");
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, "Hitome.exe");
+        void Put() { File.WriteAllText(exe, "old"); File.Delete(exe + ".old"); File.Delete(exe + ".new"); }
+        Put();
+        Updater.Swap(exe, "new"u8.ToArray());
+        Check("入れ替わり、前の版も残る", File.ReadAllText(exe) == "new" && File.ReadAllText(exe + ".old") == "old" && !File.Exists(exe + ".new"));
+        Updater.Undo(exe);
+        Check("前の版に戻せる", File.ReadAllText(exe) == "old" && !File.Exists(exe + ".old"));
+        Put();
+        bool threw = false;
+        using (File.Open(exe, FileMode.Open, FileAccess.Read, FileShare.Read)) try { Updater.Swap(exe, "new"u8.ToArray()); } catch (IOException) { threw = true; }
+        Check("入れ替えに失敗したら、元のまま", threw && File.ReadAllText(exe) == "old" && !File.Exists(exe + ".new") && !File.Exists(exe + ".old"));
+
+        var w = Open();
+        w.AddRoots([photos]);
+        Until(() => !w.Busy, 60000);
+        w.ShowBar(true, false);
+        Check("ふだんはボタンを出さない", !w.UpdateBtn.IsVisible);
+        MoveMouse(w, 600, 0); Pump(300); // バーを出したままにする
+        w.OfferUpdate(new(new(1, 12, 0), at, "ab"));
+        Shot(w, "60-update");
+        Check("更新ボタンが出る", w.UpdateBtn.IsVisible && (string)w.UpdateBtn.Content == "1.12に更新", w.UpdateBtn.Content);
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(400);
+        var c = (FrameworkElement)w.Look.Child;
+        var r = new RenderTargetBitmap((int)(c.ActualWidth * 2), (int)(c.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+        r.Render(c);
+        var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r));
+        using (var fs = File.Create(Path.Combine(_work, "61-panel.png"))) e.Save(fs);
+        w.Look.IsOpen = false;
+        w.Width = 640; w.UpdateLayout(); Pump(300);
+        Shot(w, "62-update-narrow");
+        Check("狭い窓でも、更新ボタンと検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.UpdateBtn.TranslatePoint(new(w.UpdateBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
+        w.Close();
     }
 
     static void Large(string root)

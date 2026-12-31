@@ -97,17 +97,7 @@ public partial class MainWindow : Window
         View.ContextMenu.Opened += (_, _) => (exifItem.IsChecked, infoItem.IsChecked) = (_s.ShowExif, _s.ShowInfo);
         View.Changed += () => { UpdateViewerText(); PlaceExif(); };
         View.Moved += PlaceExif;
-        Toolbar.SizeChanged += (_, e) =>
-        {
-            // 狭いときは文字を省いて、操作は残す
-            ViewText.Visibility = e.NewSize.Width < 920 ? Visibility.Collapsed : Visibility.Visible;
-            SearchBox.Width = e.NewSize.Width < 700 ? 140 : 248;
-            SizeSlider.Width = e.NewSize.Width < 700 ? 72 : 110;
-            // 大きさは右のパネルから、フォルダ名は左の一覧から分かるので、先に省く
-            SizeSlider.Visibility = TitleBox.Visibility = e.NewSize.Width < 640 ? Visibility.Collapsed : Visibility.Visible;
-            // キーでも使えるものを隠して、検索欄を残す
-            GridExifBtn.Visibility = FullBtn.Visibility = e.NewSize.Width < 480 ? Visibility.Collapsed : Visibility.Visible;
-        };
+        Toolbar.SizeChanged += (_, _) => FitToolbar();
 
         Bar.Scroll += (_, e) =>
         {
@@ -193,7 +183,7 @@ public partial class MainWindow : Window
         UpdateEmpty();
         Loaded += (_, _) => { _lib.Start(_s.Roots); Photos.Focus(); };
         Closing += (_, _) => SaveState();
-        Closed += (_, _) => _lib.Dispose();
+        Closed += (_, _) => { _lib.Dispose(); _updates.Stop(); };
 
         Theme.Changed += OnTheme;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnWindowsTheme;
@@ -223,6 +213,84 @@ public partial class MainWindow : Window
     }
 
     void ClearSearch() { Search.Text = ""; _searchDelay.Stop(); }
+
+    /// <summary>狭いときは文字や、キーでも使えるものから省いて、検索欄を残す。</summary>
+    void FitToolbar()
+    {
+        double w = Toolbar.ActualWidth;
+        static Visibility If(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+        ViewText.Visibility = If(w >= 920);
+        SearchBox.Width = w < 700 ? 140 : 248;
+        SizeSlider.Width = w < 700 ? 72 : 110;
+        // 大きさは右のパネルから、フォルダ名は左の一覧から分かるので、先に省く
+        SizeSlider.Visibility = TitleBox.Visibility = If(w >= 640);
+        GridExifBtn.Visibility = FullBtn.Visibility = If(w >= 480);
+        if (_release is not { } r) return;
+        UpdateBtn.Visibility = Visibility.Visible;
+        if (UpdateBtn.IsEnabled) UpdateBtn.Content = w < 480 ? "更新" : $"{r.Version.ToString(r.Version.Build > 0 ? 3 : 2)}に更新";
+        TileBtn.Visibility = If(w >= 480);
+        if (w < 480) SearchBox.Width = 76;
+    }
+
+    // ---- 更新 ----
+
+    readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromHours(24) };
+    Release? _release;
+
+    internal void StartUpdates()
+    {
+        if (Environment.ProcessPath is { } exe) _ = Updater.Tidy(exe);
+        _updates.Tick += (_, _) => CheckUpdate();
+        _updates.Start(); // 開いたままの人にも届くように
+        CheckUpdate();
+    }
+
+    async void CheckUpdate()
+    {
+        if (_s.CheckUpdates && _release == null && await Updater.Check() is { } r) OfferUpdate(r);
+    }
+
+    internal void OfferUpdate(Release r)
+    {
+        _release = r;
+        FitToolbar();
+        UpdateBtn.ToolTip = r.Url == null ? "ダウンロードページを開く" : "Hitomeを再起動して更新する";
+        if (!ViewerOpen) Toast((null, "新しいバージョンがあります"), ("上端", "メニューから更新"));
+    }
+
+    async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (_release is not { } r) return;
+        if (r.Url == null || Environment.ProcessPath is not { } exe) { Launch(Updater.Page); return; }
+        UpdateBtn.IsEnabled = false;
+        UpdateBtn.Content = "更新中…";
+        try
+        {
+            var bytes = await Updater.Download(r);
+            await Task.Run(() => Updater.Swap(exe, bytes));
+        }
+        catch (Exception x)
+        {
+            UpdateBtn.IsEnabled = true;
+            OfferUpdate(r with { Url = null }); // 書き込めない場所に置いてあるときなど。次に押したらページを開く
+            MessageBox.Show(this, $"自動で更新できませんでした。\n{x.Message}\n\nダウンロードページを開きます。", "Hitome", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Launch(Updater.Page);
+            return;
+        }
+        Close(); // 設定を保存し、二重起動の印を手放してから、新しい方を開く
+        try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe)! })?.Dispose(); }
+        catch
+        {
+            // 新しい方を開けなければ、前の版に戻して開き直す
+            Try(() => { Updater.Undo(exe); Process.Start(exe)?.Dispose(); });
+        }
+    }
+
+    void UpdateOpt_Click(object sender, RoutedEventArgs e)
+    {
+        _s.CheckUpdates = UpdateOpt.IsChecked == true;
+        CheckUpdate();
+    }
 
     // ---- 見た目 ----
 
@@ -288,6 +356,8 @@ public partial class MainWindow : Window
     {
         (_s.Theme switch { ThemeChoice.Light => LightOpt, ThemeChoice.Auto => AutoOpt, _ => DarkOpt }).IsChecked = true;
         SyncSize();
+        UpdateOpt.IsChecked = _s.CheckUpdates;
+        UpdateLabel.Text = $"新しい版を確認 (今は {Updater.Current})";
         Look.Closed -= LookClosed;
         Look.Closed += LookClosed;
         Look.PlacementTarget = at == PlacementMode.Bottom ? LookBtn : Photos;
