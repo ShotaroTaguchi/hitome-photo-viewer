@@ -62,7 +62,12 @@ public partial class MainWindow : Window
             && _s.Top + 60 < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight)
         { Left = _s.Left; Top = _s.Top; }
         else WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        if (_s.Maximized) WindowState = WindowState.Maximized;
+        StateChanged += (_, _) =>
+        {
+            // Win+↑ や、画面の上端へのドラッグで最大化されたとき
+            if (WindowState == WindowState.Maximized && !_full) Dispatcher.BeginInvoke(() => { if (WindowState == WindowState.Maximized && !_full) ToggleFull(true); });
+        };
+        TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { ToggleFull(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
         _lib.Changed += all => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnLibrary(all));
@@ -238,6 +243,8 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)!.AddHook(OnMaximize);
+        if (_s.Maximized) ToggleFull(true, false); // 前回広げたまま閉じたときは、最初から広げて出す
         PaintFrame();
         // 横1枚で並べるときに足りる細かさ。縦横どちらの画面でもぼけないよう、少し余裕を持たせる
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
@@ -255,12 +262,28 @@ public partial class MainWindow : Window
         DwmSetWindowAttribute(h, 35, ref color, 4);
     }
 
+    /// <summary>
+    /// 最大化(☐ボタンやタイトルバーのダブルクリック)を、枠なしの全画面に置き換える。
+    /// タイトルバーが残るだけの最大化は全画面とほとんど変わらないので、広げた状態は1種類にする。
+    /// </summary>
+    nint OnMaximize(nint h, int msg, nint wp, nint lp, ref bool handled)
+    {
+        if (msg == 0x0112 && ((int)wp & 0xFFF0) == 0xF030 && !_full && WindowState == WindowState.Normal) // WM_SYSCOMMAND, SC_MAXIMIZE
+        {
+            handled = true;
+            ToggleFull(true);
+        }
+        return 0;
+    }
+
+    Rect _window; // 全画面にする前の窓
+    Rect WindowRect => WindowState == WindowState.Normal ? new(Left, Top, Width, Height) : RestoreBounds;
+
     void SaveState()
     {
-        if (_full) ToggleFull();
-        var b = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
-        if (!b.IsEmpty) (_s.Left, _s.Top, _s.Width, _s.Height) = (b.Left, b.Top, b.Width, b.Height);
-        _s.Maximized = WindowState == WindowState.Maximized;
+        var b = _full ? _window : WindowRect;
+        if (!b.IsEmpty && double.IsFinite(b.Left + b.Top + b.Width + b.Height)) (_s.Left, _s.Top, _s.Width, _s.Height) = (b.Left, b.Top, b.Width, b.Height);
+        _s.Maximized = _full;
         _s.Save();
     }
 
@@ -889,9 +912,12 @@ public partial class MainWindow : Window
         LayoutBar();
         LayoutSide();
         Photos.Wall = wall;
-        foreach (var b in new[] { FullBtn, ViewFullBtn }) b.Content = _full ? "\uE73F" : "\uE740";
-        FullBtn.ToolTip = _full ? "全画面を終了 (Esc)" : "写真だけを全画面で (F11)";
-        ViewFullBtn.ToolTip = _full ? "全画面を終了 (F11)" : "全画面 (F11)";
+        WinBtns.Visibility = wall ? Visibility.Visible : Visibility.Collapsed;
+        Toolbar.Margin = new(8, 0, wall ? 0 : 12, 0);
+        ViewMinBtn.Visibility = ViewCloseBtn.Visibility = _full ? Visibility.Visible : Visibility.Collapsed;
+        ViewFullBtn.Content = _full ? "\uE923" : "\uE740";
+        ViewFullBtn.FontSize = _full ? 12 : 16;
+        ViewFullBtn.ToolTip = _full ? "ウインドウに戻す (F11)" : "全画面 (F11)";
     }
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
@@ -922,15 +948,18 @@ public partial class MainWindow : Window
         Chrome.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 100 : 300)));
     }
 
-    internal void ToggleFull()
+    /// <param name="stay">1枚表示を閉じても全画面のままにする。窓を広げる操作で入ったとき。</param>
+    internal void ToggleFull(bool stay = false, bool hint = true)
     {
-        _fullFromGrid = !_full && !ViewerOpen;
+        if (!_full) _window = WindowRect;
+        _fullFromGrid = !_full && (stay || !ViewerOpen);
         _wallSide = false;
         _screen.Toggling = LayoutFull;
         _screen.Toggle();
         if (!_full) HideToast(null, EventArgs.Empty);
-        else if (ViewerOpen) Toast(("Esc", "全画面を終了"), ("E", "Exif"), ("I", "情報パネル"));
-        else Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("Ctrl+ホイール", "大きさ"), ("Esc", "全画面を終了"));
+        else if (!hint) return;
+        else if (ViewerOpen) Toast(("Esc", _fullFromGrid ? "一覧に戻る" : "ウインドウに戻す"), ("E", "Exif"), ("I", "情報パネル"));
+        else Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("Ctrl+ホイール", "大きさ"), ("Esc", "ウインドウに戻す"));
     }
 
     internal void ToggleInfo()
@@ -943,6 +972,8 @@ public partial class MainWindow : Window
 
     void Back_Click(object s, RoutedEventArgs e) => CloseViewer();
     void Full_Click(object s, RoutedEventArgs e) => ToggleFull();
+    void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    void Close_Click(object s, RoutedEventArgs e) => Close();
     void Exif_Click(object s, RoutedEventArgs e) => ToggleExif();
     void GridExif_Click(object s, RoutedEventArgs e) => ToggleGridExif();
     void Tile_Click(object s, RoutedEventArgs e) => ToggleTile();
