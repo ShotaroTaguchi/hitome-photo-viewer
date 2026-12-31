@@ -162,7 +162,7 @@
               <Button x:Name="ViewLookBtn" Style="{StaticResource IconBtn}" Content="&#xE713;" ToolTip="設定" Click="Look_Click"/>
               <Ellipse x:Name="ViewLookDot" Width="8" Height="8" Fill="{DynamicResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,20" IsHitTestVisible="False" Visibility="Collapsed"/>
             </Grid>
-            <Slider x:Name="ZoomSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="拡大 (ホイール)。左端で全体表示" Focusable="False" IsMoveToPointEnabled="True"/>
+            <Slider x:Name="ZoomSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="拡大 (Ctrl+ホイール)。左端で全体表示" Focusable="False" IsMoveToPointEnabled="True"/>
             <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="情報パネルを表示 (I)" Click="Info_Click" Margin="4,0,0,0"/>
             <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifオーバーレイを表示 (E)" Click="Exif_Click" Margin="4,0,0,0"/>
             <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click"/>

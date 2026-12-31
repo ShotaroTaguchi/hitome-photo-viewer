@@ -62,6 +62,7 @@ static class Program
         else if (part == "order") Order(photos);
         else if (part == "rename") Rename(photos);
         else if (part == "pins") Pins(photos);
+        else if (part == "wheel") Wheel(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -420,14 +421,14 @@ static class Program
     static void MoveMouse(MainWindow w, double x, double y) { w.TestPointer = new(x, y); w.PointerMoved(new(x, y), false); }
 
     /// <summary>マウス移動の入力を、WPFの入力処理から流す。その位置で一番手前にある窓にしか届かないので、ほかの確認と同時には使えない。</summary>
-    static void SendMouse(MainWindow w, double x, double y, int button = 0)
+    static void SendMouse(MainWindow w, double x, double y, int button = 0, int wheel = 0)
     {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         var asm = typeof(InputManager).Assembly;
         double d = VisualTreeHelper.GetDpi(w).DpiScaleX;
         var act = Enum.ToObject(asm.GetType("System.Windows.Input.RawMouseActions")!, 0x10 | 0x2 | button); // AbsoluteMove | Activate
         var report = asm.GetType("System.Windows.Input.RawMouseInputReport")!.GetConstructors(all)[0]
-            .Invoke([InputMode.Foreground, Environment.TickCount, PresentationSource.FromVisual(w)!, act, (int)(x * d), (int)(y * d), 0, IntPtr.Zero]);
+            .Invoke([InputMode.Foreground, Environment.TickCount, PresentationSource.FromVisual(w)!, act, (int)(x * d), (int)(y * d), wheel, IntPtr.Zero]);
         var e = (InputEventArgs)asm.GetType("System.Windows.Input.InputReportEventArgs")!.GetConstructors(all)[0].Invoke([Mouse.PrimaryDevice, report]);
         e.RoutedEvent = (RoutedEvent)typeof(InputManager).GetField("PreviewInputReportEvent", all)!.GetValue(null)!;
         w.TestPointer = new(x, y); // 実際のカーソルがどこにあっても、ここにいるものとして扱う
@@ -448,6 +449,72 @@ static class Program
         SendMouse(w, 600, 400); Pump(900);
         SendMouse(w, 2, 400); Pump(400);
         Check("左端の入力でフォルダ一覧が出る", w.SideShown && !w.BarShown);
+        w.Close();
+    }
+
+    /// <summary>ホイールの向きと役割が、一覧と1枚表示で同じ。ホイールだけなら移動、Ctrlを押しながらなら大きさ。</summary>
+    static void Wheel(string root)
+    {
+        Console.WriteLine("-- ホイール");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000);
+        void Ctrl(bool on) { var k = new byte[256]; if (on) k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); }
+        void Roll(double x, double y, int delta, bool ctrl = false, int wait = 60) { SendMouse(w, x, y); Ctrl(ctrl); SendMouse(w, x, y, 0x10000, delta); Ctrl(false); if (wait > 0) Pump(wait); }
+        int At() => w.Photos.Current;
+        SendMouse(w, 700, 400); Pump(100);
+        Roll(700, 400, -120); Pump(500);
+        Check("一覧: 下へ回すとスクロール", w.Photos.Offset > 0 && !w.ViewerOpen, $"{w.Photos.Offset:0}");
+
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); Pump(300);
+        Check("最初の案内が、一番狭い窓にも収まる", w.ToastBox.ActualWidth <= w.MinWidth - 16, $"{w.ToastBox.ActualWidth:0} / {w.MinWidth:0}");
+        Shot(w, "98-wheel-hint");
+        Roll(600, 400, -120); int down = At(); Roll(600, 400, 120); int up = At();
+        Check("1枚表示: 下で次、上で前", down == 6 && up == 5 && w.View.IsFit, $"{down} {up}");
+        Roll(600, 400, -360);
+        Check("まとめて届いた分は、その段数だけ進む", At() == 8, $"{At()}");
+        w.OpenViewer(5); Pump(100);
+        Roll(600, 400, -40); Roll(600, 400, -40); int part = At(); Roll(600, 400, -40);
+        Check("細かく届くときは、1段分たまったら1枚", part == 5 && At() == 6, $"{part} {At()}");
+        Roll(600, 400, -80); Roll(600, 400, 80); Roll(600, 400, 40);
+        Check("向きを変えたら、数え直す", At() == 5, $"{At()}");
+
+        w.OpenViewer(5); Until(() => w.View.ScreenReady);
+        Roll(600, 400, 120, true); Pump(500); Until(() => w.View.FullReady);
+        double zoom = w.View.ZoomPercent;
+        Check("Ctrlを押しながら上で拡大。写真は変わらない", !w.View.IsFit && At() == 5 && w.ViewerOpen, $"{zoom:0}%");
+        Roll(600, 400, -120); Until(() => w.View.ScreenReady); Pump(400);
+        Check("拡大中もホイールだけで次へ。拡大したまま", At() == 6 && !w.View.IsFit, $"{At()} {w.View.ZoomPercent:0}%");
+        var steps = new List<double> { w.View.ZoomPercent }; // 写真の寸法が違うと、全体表示までの段数も違う
+        while (!w.View.IsFit && steps.Count < 12) { Roll(600, 400, -120, true); Pump(400); steps.Add(w.View.ZoomPercent); }
+        bool fit = w.View.IsFit && w.ViewerOpen && At() == 6 && steps.Zip(steps.Skip(1)).All(x => x.Second < x.First);
+        Pump(300); Roll(600, 400, -120, true); Pump(300);
+        Check("Ctrlを押しながら下で縮小、全体表示からは一覧へ戻る", fit && !w.ViewerOpen, string.Join(" → ", steps.Select(x => $"{x:0}%")));
+
+        // 端で止まる
+        w.OpenViewer(0); Until(() => w.View.ScreenReady); Roll(600, 400, 240); int first = At();
+        int last = w.Photos.Items.Count - 1; w.OpenViewer(last - 1); Until(() => w.View.ScreenReady); Roll(600, 400, -600); int end = At(); Roll(600, 400, -120);
+        Check("最初と最後で止まる", first == 0 && end == last && At() == last && w.ViewerOpen, $"{first} {end} {At()} / {last}");
+
+        // 写真以外の上
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); w.UpdateLayout();
+        double right = w.View.ActualWidth - 30; SendMouse(w, right, w.View.ActualHeight / 2); Pump(300);
+        Roll(w.NextBtn.TranslatePoint(new(20, 32), w).X, w.NextBtn.TranslatePoint(new(20, 32), w).Y, -120);
+        Check("矢印の上でも進む", At() == 6, $"{At()}");
+        w.ToggleInfo(); Pump(300); w.UpdateLayout();
+        Roll(w.Info.TranslatePoint(new(100, 300), w).X, 400, -120);
+        Check("情報パネルの上では、写真は変わらない", At() == 6, $"{At()}");
+        w.ToggleInfo(); w.Sidebar_Click(null, null); Pump(200); w.UpdateLayout();
+        Roll(140, 300, -120);
+        Check("フォルダ一覧の上では、写真は変わらない", At() == 6 && w.ViewerOpen, $"{At()}");
+        w.Sidebar_Click(null, null);
+
+        // 一覧からCtrl+ホイールで開いた勢いのまま、写真は進まない
+        w.CloseViewer(); Pump(300); w.Photos.ScrollTo(0, false); w.UpdateLayout();
+        for (int i = 0; i < 40 && !w.ViewerOpen; i++) Roll(600, 400, 120, true, 0);
+        bool opened = w.ViewerOpen; int at = At(); Roll(600, 400, -120, wait: 0); Roll(600, 400, -120, wait: 0); bool held = At() == at;
+        Pump(400); Roll(600, 400, -120);
+        Check("Ctrl+ホイールで開いた直後は進まず、止まってから回すと進む", opened && held && At() == at + 1, $"{opened} {held} {at} {At()}");
         w.Close();
     }
 
@@ -755,6 +822,7 @@ static class Program
                 seen = w.PinBtn.IsVisible; Press(w.PinBtn); Away();
                 Check(n + "一覧で、フォルダ一覧のピンが出ていて、固定できる", seen && ListSide());
             }
+            w.Photos.EnsureVisible(5, false); // 戻るときは見ていた写真まで動くので、先に見える位置へ
             double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
             w.OpenViewer(5); Until(() => w.View.ScreenReady); Away();
             Check(n + "1枚表示: 上のバーは一覧と同じく固定、フォルダ一覧は固定なし", ViewBar() && w.ViewPinBtn.IsVisible && !w.Side.IsVisible && w.Viewer.Margin.Left == 0);
@@ -907,7 +975,7 @@ static class Program
         w.View.ZoomTo(2); Pump(500);
         bool follows = Math.Abs(w.ZoomSlider.Value - Math.Log(2)) < .001;
         w.ZoomSlider.Value = w.ZoomSlider.Minimum; Pump(600);
-        Check("スライダーで拡大でき、ホイールの拡大とも連動する", atFit && actual && follows && w.View.IsFit, $"{atFit} {actual} {follows} {w.View.IsFit}");
+        Check("スライダーで拡大でき、ほかの拡大とも連動する", atFit && actual && follows && w.View.IsFit, $"{atFit} {actual} {follows} {w.View.IsFit}");
         Press(w.ViewLookBtn); Pump(300); MoveMouse(w, wide / 2, high / 2); Pump(900);
         Check("パレットは一覧と同じ中身。開いている間はバーが残る", w.Look.IsOpen && w.GapSlider.IsVisible && w.DarkOpt.IsVisible && w.ViewBar.IsVisible && w.Look.PlacementTarget == w.ViewLookBtn);
         var panel = (FrameworkElement)w.Look.Child;

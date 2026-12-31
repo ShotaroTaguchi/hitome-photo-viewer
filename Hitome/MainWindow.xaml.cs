@@ -165,6 +165,18 @@ public partial class MainWindow : Window
             if (ViewerOpen) { _crossed = true; CloseViewer(); }
             else if (gap) StepGap(dir);
             else StepSize(dir, e.GetPosition(Photos));
+            if (_crossed) _wheelAt = Environment.TickCount64; // 開くのに時間がかかっても、終わったところから数える
+        };
+        // 1枚表示でも一覧と同じく、ホイールだけなら移動、Ctrlを押しながらなら大きさ
+        Viewer.MouseWheel += (_, e) =>
+        {
+            e.Handled = true;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { View.ZoomBy(Math.Pow(1.0018, e.Delta), e.GetPosition(View)); return; }
+            if (_crossed && Environment.TickCount64 - _wheelAt < 250) { _wheelAt = Environment.TickCount64; return; } // 開いた勢いのまま、次の写真へ進まない
+            _turn = Math.Sign(e.Delta) == Math.Sign(_turn) ? _turn + e.Delta : e.Delta;
+            int n = _turn / 120;
+            _turn %= 120;
+            if (n != 0) Step(-n);
         };
         PreviewKeyDown += OnKey;
         PreviewMouseDown += (_, e) =>
@@ -424,6 +436,7 @@ public partial class MainWindow : Window
 
     bool _crossed;
     long _wheelAt;
+    int _turn;
 
     /// <summary>大きさを1段階変える。一番大きいところからさらに上げると、指している写真の1枚表示になる。</summary>
     internal void StepSize(int dir, Point at)
@@ -986,7 +999,7 @@ public partial class MainWindow : Window
         ShowAt(i);
         LayoutSide();
         LayoutView();
-        if (!_hinted) Toast(("Esc", "一覧に戻る"), ("← →", "前後の写真"), ("上端", "メニュー"), ("左端", "フォルダ"));
+        if (!_hinted) Toast(("Esc", "一覧へ"), ("ホイール", "前後へ"), ("Ctrl+ホイール", "拡大"), ("上端", "メニュー"), ("左端", "フォルダ"));
         _hinted = true;
     }
     bool _hinted;
@@ -1025,7 +1038,7 @@ public partial class MainWindow : Window
     internal void Step(int d)
     {
         if (_gone) ShowAt(d > 0 ? _index : _index - 1);
-        else ShowAt(Math.Clamp(_index + d, 0, Photos.Items.Count - 1));
+        else if (Math.Clamp(_index + d, 0, Photos.Items.Count - 1) is var to && to != _index) ShowAt(to);
     }
 
     internal void CloseViewer()

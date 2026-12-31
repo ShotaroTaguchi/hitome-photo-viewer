@@ -322,12 +322,6 @@ sealed class PhotoView : FrameworkElement
         Moved?.Invoke();
     }
 
-    protected override void OnMouseWheel(MouseWheelEventArgs e)
-    {
-        ZoomBy(Math.Pow(1.0018, e.Delta), e.GetPosition(this));
-        e.Handled = true;
-    }
-
     bool _armed;
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
