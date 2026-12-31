@@ -63,18 +63,18 @@
 
       <Grid Grid.Column="1">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-        <!-- 固定していないときと全画面では隠しておき、マウスが上端に触れたときだけ写真に重ねて出す -->
+        <!-- 固定していないときは隠しておき、マウスが上端に触れたときだけ写真に重ねて出す -->
         <Border x:Name="TopBar" Panel.ZIndex="2" VerticalAlignment="Top" BorderBrush="{DynamicResource FloatLine}">
         <Border.RenderTransform><TranslateTransform x:Name="BarShift"/></Border.RenderTransform>
         <DockPanel x:Name="Toolbar" Height="56" Margin="8,0,12,0" LastChildFill="True">
           <Button Style="{StaticResource IconBtn}" Content="&#xE700;" ToolTip="フォルダ一覧の表示 (Ctrl+B)" Click="Sidebar_Click"/>
-          <Button x:Name="BarPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
           <!-- 全画面ではタイトルバーがないので、窓の操作をここに置く。右上の角まで反応する -->
           <StackPanel x:Name="WinBtns" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" Visibility="Collapsed">
             <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click"/>
             <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す" Click="Restore_Click"/>
             <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
           </StackPanel>
+          <Button x:Name="BarPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
           <Button x:Name="FullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Click="Full_Click"/>
           <Grid DockPanel.Dock="Right" Margin="8,0,0,0">
             <Button x:Name="LookBtn" Style="{StaticResource IconBtn}" Content="&#xE713;" ToolTip="設定" Click="Look_Click"/>
@@ -151,12 +151,12 @@
           <Border.RenderTransform><TranslateTransform x:Name="ViewShift"/></Border.RenderTransform>
           <DockPanel x:Name="ViewTools" Height="56" Margin="8,0,12,0">
             <Button Style="{StaticResource IconBtn}" Content="&#xE72B;" ToolTip="一覧に戻る (Esc)" Click="Back_Click"/>
-            <Button x:Name="ViewPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
             <StackPanel x:Name="ViewWinBtns" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" Visibility="Collapsed">
               <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click"/>
               <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す" Click="Restore_Click"/>
               <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
             </StackPanel>
+            <Button x:Name="ViewPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
             <Button x:Name="ViewFullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" ToolTip="全画面 (F / F11)" Click="Full_Click"/>
             <Grid DockPanel.Dock="Right" Margin="8,0,0,0">
               <Button x:Name="ViewLookBtn" Style="{StaticResource IconBtn}" Content="&#xE713;" ToolTip="設定" Click="Look_Click"/>
@@ -166,7 +166,7 @@
             <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="情報パネルを表示 (I)" Click="Info_Click" Margin="4,0,0,0"/>
             <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifオーバーレイを表示 (E)" Click="Exif_Click" Margin="4,0,0,0"/>
             <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click"/>
-            <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click" Margin="8,0,0,0"/>
+            <Button x:Name="RevealBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click" Margin="8,0,0,0"/>
             <TextBlock x:Name="ViewName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" VerticalAlignment="Center" Margin="8,0,0,3"/>
             <TextBlock x:Name="ViewSub" Foreground="{DynamicResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,2,0,3"/>
           </DockPanel>

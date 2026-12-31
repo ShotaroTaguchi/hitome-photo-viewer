@@ -103,6 +103,7 @@ public partial class MainWindow : Window
         {
             ZoomSlider.Width = ViewTools.ActualWidth < 700 ? 72 : 110;
             ZoomSlider.Visibility = ViewTools.ActualWidth >= 640 ? Visibility.Visible : Visibility.Collapsed;
+            RevealBtn.Visibility = ViewTools.ActualWidth >= 480 ? Visibility.Visible : Visibility.Collapsed; // 右クリックからも開ける
         };
         ZoomSlider.ValueChanged += (_, e) => { if (!_syncZoom) View.ZoomTo(Math.Exp(e.NewValue)); };
 
@@ -751,19 +752,6 @@ public partial class MainWindow : Window
         _lib.SetRoots(_s.Roots);
     }
 
-    internal void Sidebar_Click(object? sender, RoutedEventArgs? e)
-    {
-        if (Wall) _wallSide = !_wallSide; else _s.Sidebar = !_s.Sidebar;
-        LayoutSide();
-    }
-
-    /// <summary>固定する。外したときは、マウスが離れるまでそのまま見せておく。</summary>
-    void Pin_Click(object sender, RoutedEventArgs e)
-    {
-        Sidebar_Click(null, null);
-        if (!SideDocked) ShowSide(true, false);
-    }
-
     /// <summary>画面の端に触れたら、隠してあるメニューやフォルダ一覧を引き出す。</summary>
     internal void PointerMoved(Point p, bool pressed)
     {
@@ -780,7 +768,6 @@ public partial class MainWindow : Window
     DateTime _sideUntil;
     ContextMenu? _folderMenu;
     bool _side;
-    bool SideDocked => Wall ? _wallSide : _s.Sidebar;
     internal bool SideShown => _side && Side.IsVisible;
 
     /// <summary>フォルダ一覧を、1枚表示の上に重ねられる場所へ移す(戻す)。裏の一覧の幅は変えない。</summary>
@@ -788,17 +775,17 @@ public partial class MainWindow : Window
     {
         var to = lend ? (Grid)Content : Browser;
         if (Side.Parent == to) return;
-        Browser.ColumnDefinitions[0].MinWidth = lend && SideDocked ? Side.Width : 0;
+        Browser.ColumnDefinitions[0].MinWidth = lend && ListSideDocked ? Side.Width : 0;
         ((Grid)Side.Parent).Children.Remove(Side);
         to.Children.Add(Side);
         if (lend) Side.BorderThickness = new(0, 0, 1, 0);
-        PinBtn.Visibility = lend ? Visibility.Hidden : Visibility.Visible; // 固定すると写真が縮むので、1枚表示では使わない
     }
 
     void LayoutSide()
     {
-        LendSide(false);
-        bool docked = SideDocked;
+        bool docked = SideDocked, view = ViewerOpen;
+        LendSide(view && docked);
+        Viewer.Margin = new(view && docked ? Side.Width : 0, 0, 0, 0); // 1枚表示で固定したら、写真を右へ寄せて重ねない
         _side = false;
         _sideTimer.Stop();
         SideShift.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, null);
@@ -840,7 +827,7 @@ public partial class MainWindow : Window
     /// <summary>固定していないフォルダ一覧を、左端から引き出す(しまう)。</summary>
     internal void ShowSide(bool on, bool animate = true)
     {
-        if ((!ViewerOpen && SideDocked) || on == _side) return;
+        if (SideDocked || on == _side) return;
         _side = on;
         if (on && ViewerOpen) { LendSide(true); ShowArrow(PrevBtn, false); HideToast(null, EventArgs.Empty); }
         if (on) { Side.Visibility = Visibility.Visible; _sideTimer.Start(); }
@@ -849,7 +836,7 @@ public partial class MainWindow : Window
             _sideTimer.Stop();
             if (Side.IsKeyboardFocusWithin) { if (ViewerOpen) View.Focus(); else Photos.Focus(); }
         }
-        if (animate) Slide(SideShift, System.Windows.Media.TranslateTransform.XProperty, on, -Side.Width - 2, () => { if (!_side && (ViewerOpen || !SideDocked)) Side.Visibility = Visibility.Collapsed; });
+        if (animate) Slide(SideShift, System.Windows.Media.TranslateTransform.XProperty, on, -Side.Width - 2, () => { if (!_side && !SideDocked) Side.Visibility = Visibility.Collapsed; });
     }
 
     /// <summary>画面の外との間を滑らせる。</summary>
@@ -1230,23 +1217,11 @@ public partial class MainWindow : Window
 
     /// <summary>一覧の全画面。写真以外を隠す。</summary>
     bool Wall => _full && _fullFromGrid;
-    bool _wallSide, _bar;
-    bool BarDocked => !Wall && _s.TopBarPinned;
-    /// <summary>1枚表示のバー。一覧で固定していれば、こちらでも出したままにする。</summary>
-    bool ViewDocked => !_full && _s.TopBarPinned;
+    bool _bar;
 
     /// <summary>窓の上端はタイトルバーに接していて通り抜けやすいので、抜けた場合も出す。</summary>
     internal void TopAt(Point p) { if (InTitleBar(p)) ShowBar(true); }
     bool InTitleBar(Point p) => !_full && p.Y is < 0 and > -60 && p.X >= 0 && p.X <= ActualWidth;
-
-    void BarPin_Click(object sender, RoutedEventArgs e)
-    {
-        _s.TopBarPinned = !_s.TopBarPinned;
-        LayoutBar();
-        LayoutView();
-        LayoutInfo();
-        if (!_s.TopBarPinned) ShowBar(true, false); // 外したときは、マウスが離れるまで見せておく
-    }
 
     void LayoutBar()
     {
@@ -1258,12 +1233,10 @@ public partial class MainWindow : Window
         TopBar.SetResourceReference(BackgroundProperty, docked ? "Bg" : "Float");
         TopBar.BorderThickness = new(0, 0, 0, docked ? 0 : 1);
         TopBar.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
-        BarPinBtn.Visibility = Wall ? Visibility.Collapsed : Visibility.Visible;
-        ViewPinBtn.Visibility = _full ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var b in new[] { BarPinBtn, ViewPinBtn })
+        foreach (var (b, on) in new[] { (BarPinBtn, docked), (ViewPinBtn, ViewDocked) })
         {
-            b.Content = _s.TopBarPinned ? "\uE77A" : "\uE718";
-            b.ToolTip = _s.TopBarPinned ? "固定を解除。上端にマウスを当てると表示されます" : "バーを固定";
+            b.Content = on ? "\uE77A" : "\uE718";
+            b.ToolTip = on ? "固定を解除。上端にマウスを当てると表示されます" : "バーを固定";
         }
     }
     readonly DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -1350,8 +1323,8 @@ public partial class MainWindow : Window
         _idle.Stop();
         if (on) _idle.Start();
         Viewer.Cursor = on ? null : Cursors.None;
-        double zone = Math.Clamp(View.ActualWidth * 0.15, 120, 260), right = View.ActualWidth - _lastMouse.X;
-        ShowArrow(PrevBtn, on && !_side && _lastMouse.X < zone);
+        double zone = Math.Clamp(View.ActualWidth * 0.15, 120, 260), x = _lastMouse.X - Viewer.Margin.Left, right = View.ActualWidth - x;
+        ShowArrow(PrevBtn, on && !_side && x >= 0 && x < zone);
         ShowArrow(NextBtn, on && right >= 0 && right < zone);
     }
 
@@ -1364,7 +1337,6 @@ public partial class MainWindow : Window
         if (_full) return;
         _window = WindowRect;
         _fullFromGrid = true; // 1枚表示で広げても、一覧に戻ったときは広いまま
-        _wallSide = false;
         SetScreen(true, false, hint);
     }
 
@@ -1378,7 +1350,6 @@ public partial class MainWindow : Window
         {
             _window = WindowRect;
             _fullFromGrid = !ViewerOpen;
-            _wallSide = false;
         }
         SetScreen(true, true, true);
     }
@@ -1467,6 +1438,7 @@ public partial class MainWindow : Window
                 case Key.Escape or Key.Enter: CloseViewer(); break;
                 case Key.F: ToggleFull(); break;
                 case Key.I: ToggleInfo(); break;
+                case Key.B when ctrl: Sidebar_Click(null, null); break;
                 case Key.C when ctrl: CopyFile(); break;
                 case Key.E when ctrl: Reveal(); break;
                 case Key.E when !ctrl: ToggleExif(); break;
