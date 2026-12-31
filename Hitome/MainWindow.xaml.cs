@@ -44,13 +44,13 @@ public partial class MainWindow : Window
         _sideTimer.Tick += (_, _) => { if (!SideInUse) ShowSide(false); };
         _edge.Tick += (_, _) => { _edge.Stop(); if (PointerIn is { } p && p.X <= EdgeZone) ShowSide(true); };
         PreviewMouseMove += (_, e) => PointerMoved(TestPointer ?? e.GetPosition(this), e.LeftButton == MouseButtonState.Pressed);
-        MouseLeave += (_, e) => { if (IsActive && e.LeftButton == MouseButtonState.Released) LeftAt(CursorAt()); };
+        MouseLeave += (_, e) => { if (IsActive && e.LeftButton == MouseButtonState.Released) { var p = CursorAt(); LeftAt(p); TopAt(p); } };
         _loader = new(_store);
         _lib = new(_store);
         _rules = new(_s.FolderRules);
         Photos.Loader = View.Loader = _loader;
         Photos.RowHeight = _s.RowHeight;
-        LayoutSide();
+        LayoutFull();
         Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
         foreach (var r in _s.Roots) _expanded.Add(r);
 
@@ -479,7 +479,7 @@ public partial class MainWindow : Window
     /// <summary>画面の端に触れたら、隠してあるメニューやフォルダ一覧を引き出す。</summary>
     internal void PointerMoved(Point p, bool pressed)
     {
-        if (p.Y <= 3) ShowBar(true);
+        if (p.Y <= (_full ? 3 : 8)) ShowBar(true);
         // 左端は、通り過ぎただけでは出さず、一瞬止まったら出す
         if (p.X > EdgeZone || pressed) _edge.Stop();
         else if (!_edge.IsEnabled) _edge.Start();
@@ -854,18 +854,39 @@ public partial class MainWindow : Window
     /// <summary>一覧の全画面。写真以外を隠す。</summary>
     bool Wall => _full && _fullFromGrid;
     bool _wallSide, _bar;
+    bool BarDocked => !Wall && _s.TopBarPinned;
+
+    /// <summary>窓の上端はタイトルバーに接していて通り抜けやすいので、抜けた場合も出す。</summary>
+    internal void TopAt(Point p) { if (InTitleBar(p)) ShowBar(true); }
+    bool InTitleBar(Point p) => !_full && p.Y is < 0 and > -60 && p.X >= 0 && p.X <= ActualWidth;
+
+    void BarPin_Click(object sender, RoutedEventArgs e)
+    {
+        _s.TopBarPinned = !_s.TopBarPinned;
+        LayoutBar();
+        if (!BarDocked) ShowBar(true, false); // 外したときは、マウスが離れるまで見せておく
+    }
+
+    void LayoutBar()
+    {
+        bool docked = BarDocked;
+        _bar = false;
+        _barTimer.Stop();
+        BarShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+        Grid.SetRow(TopBar, docked ? 0 : 1); // 固定中は写真の上に、そうでなければ写真に重ねて置く
+        TopBar.SetResourceReference(BackgroundProperty, docked ? "Bg" : "Float");
+        TopBar.BorderThickness = new(0, 0, 0, docked ? 0 : 1);
+        TopBar.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+        BarPinBtn.Visibility = Wall ? Visibility.Collapsed : Visibility.Visible;
+        BarPinBtn.Content = docked ? "\uE77A" : "\uE718";
+        BarPinBtn.ToolTip = docked ? "固定を外す。上端にマウスを当てると出ます" : "このバーを出したままにする";
+    }
     readonly DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
 
     void LayoutFull()
     {
         bool wall = Wall;
-        _bar = false;
-        _barTimer.Stop();
-        BarShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
-        Grid.SetRow(TopBar, wall ? 1 : 0);
-        TopBar.SetResourceReference(BackgroundProperty, wall ? "Float" : "Bg");
-        TopBar.BorderThickness = new(0, 0, 0, wall ? 1 : 0);
-        TopBar.Visibility = wall ? Visibility.Collapsed : Visibility.Visible;
+        LayoutBar();
         LayoutSide();
         Photos.Wall = wall;
         foreach (var b in new[] { FullBtn, ViewFullBtn }) b.Content = _full ? "\uE73F" : "\uE740";
@@ -875,16 +896,20 @@ public partial class MainWindow : Window
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
     bool BarInUse => Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
-        || (PointerIn is { } p && p.Y < TopBar.ActualHeight + 16);
+        || (PointerIn is { } p ? p.Y < TopBar.ActualHeight + 16 : InTitleBar(CursorAt()));
 
-    /// <summary>一覧の全画面で、上端からメニューを引き出す(しまう)。</summary>
-    internal void ShowBar(bool on)
+    /// <summary>固定していないメニューを、上端から引き出す(しまう)。</summary>
+    internal void ShowBar(bool on, bool animate = true)
     {
-        if (!Wall || ViewerOpen || on == _bar) return;
+        if (BarDocked || ViewerOpen || on == _bar) return;
         _bar = on;
         if (on) { TopBar.Visibility = Visibility.Visible; HideToast(null, EventArgs.Empty); _barTimer.Start(); }
-        else _barTimer.Stop();
-        Slide(BarShift, System.Windows.Media.TranslateTransform.YProperty, on, -58, () => { if (!_bar && Wall) TopBar.Visibility = Visibility.Collapsed; });
+        else
+        {
+            _barTimer.Stop();
+            if (TopBar.IsKeyboardFocusWithin) Photos.Focus();
+        }
+        if (animate) Slide(BarShift, System.Windows.Media.TranslateTransform.YProperty, on, -58, () => { if (!_bar && !BarDocked) TopBar.Visibility = Visibility.Collapsed; });
     }
     internal bool BarShown => _bar && TopBar.IsVisible;
 
