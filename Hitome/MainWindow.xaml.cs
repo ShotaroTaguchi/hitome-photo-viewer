@@ -140,6 +140,7 @@ public partial class MainWindow : Window
         FolderList.MouseDoubleClick += (_, e) => { if (!OnCheckBox(e.OriginalSource) && FolderList.SelectedItem is FolderRow r) Toggle(r); };
         FolderList.PreviewKeyDown += FolderList_KeyDown;
         FolderList.PreviewMouseRightButtonUp += FolderList_RightClick;
+        InitFolderOrder();
 
         _idle.Tick += (_, _) => { if (Look.IsOpen || ZoomSlider.IsMouseCaptureWithin) return; if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
         PreviewMouseWheel += (_, e) =>
@@ -617,6 +618,7 @@ public partial class MainWindow : Window
         var sv = Find<ScrollViewer>(FolderList);
         double y = sv?.VerticalOffset ?? 0;
         FolderList.ItemsSource = rows;
+        FadeMoving();
         if (y > 0) { FolderList.UpdateLayout(); sv!.ScrollToVerticalOffset(y); }
         FolderList.SelectedItem = rows.FirstOrDefault(r => string.Equals(r.Path, _s.Folder, StringComparison.OrdinalIgnoreCase));
         _syncing = false;
@@ -672,6 +674,7 @@ public partial class MainWindow : Window
     void FolderList_KeyDown(object sender, KeyEventArgs e)
     {
         if (FolderList.SelectedItem is not FolderRow r) return;
+        if (MoveByKey(r, e)) { e.Handled = true; return; }
         if (e.Key == Key.Space) { SetFolderVisible(r, r.Check != true); RefocusFolder(); e.Handled = true; return; }
         if ((e.Key == Key.Right && !r.Expanded) || (e.Key == Key.Left && r.Expanded))
         {
@@ -691,6 +694,7 @@ public partial class MainWindow : Window
         m.Items.Add(Item("エクスプローラーで開く", () => Launch(path)));
         if (r.IsRoot)
         {
+            AddMoveItems(m, path);
             m.Items.Add(new Separator());
             m.Items.Add(Item("一覧から外す (ファイルは消えません)", () => RemoveRoot(path)));
         }
@@ -733,7 +737,7 @@ public partial class MainWindow : Window
         _lib.SetRoots(_s.Roots);
     }
 
-    void Sidebar_Click(object? sender, RoutedEventArgs? e)
+    internal void Sidebar_Click(object? sender, RoutedEventArgs? e)
     {
         if (Wall) _wallSide = !_wallSide; else _s.Sidebar = !_s.Sidebar;
         LayoutSide();
@@ -1430,6 +1434,7 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (FolderMoving) { if (e.Key == Key.Escape) EndDrag(); e.Handled = true; return; } // 並び替えの途中は、Escでやめるだけ
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F11) { ToggleFull(); e.Handled = true; return; }
         if (e.Key == Key.F5) { _loader.Retry(); Photos.Exifs.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }

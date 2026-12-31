@@ -21,12 +21,13 @@
           </StackPanel>
         </Button>
         <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Foreground="{DynamicResource Sub}" FontSize="12" Margin="20,8,12,2" TextTrimming="CharacterEllipsis"/>
+        <Grid x:Name="FolderArea" Background="Transparent" ClipToBounds="True">
         <ListBox x:Name="FolderList" Background="Transparent" BorderThickness="0" Padding="0" ItemContainerStyle="{StaticResource FolderItem}"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <DockPanel Margin="{Binding Indent}" Background="Transparent">
-                <Border DockPanel.Dock="Left" Width="24" Background="Transparent" MouseLeftButtonDown="Expander_Down" Visibility="{Binding ExpanderVisibility}">
+              <DockPanel Margin="{Binding Indent}" Background="Transparent" Opacity="{Binding Fade}">
+                <Border DockPanel.Dock="Left" Width="24" Background="Transparent" Tag="expander" MouseLeftButtonDown="Expander_Down" Visibility="{Binding ExpanderVisibility}">
                   <TextBlock Text="{Binding Chevron}" FontFamily="{StaticResource Icons}" FontSize="10" Foreground="{DynamicResource Sub}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 </Border>
                 <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Check, Mode=OneWay}" Click="FolderCheck_Click" ToolTip="写真の表示 / 非表示" Margin="0,0,4,0"/>
@@ -36,6 +37,13 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
+        <!-- 並び替えの間だけ出す、入る場所の線と、つかんでいるフォルダの名前 -->
+        <Border x:Name="DropLine" Height="2" CornerRadius="1" Background="{DynamicResource Accent}" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"/>
+        <Border x:Name="DragLabel" Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="10,4" MaxWidth="200"
+                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed">
+          <TextBlock x:Name="DragName" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        </Grid>
       </DockPanel>
       </Border>
 

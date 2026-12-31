@@ -1,10 +1,11 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 
 namespace Hitome;
 
 /// <summary>サイドバーの1行。Path が null なら「すべての写真」。</summary>
-public sealed class FolderRow
+public sealed class FolderRow : INotifyPropertyChanged
 {
     public required string Name { get; init; }
     public string? Path { get; init; }
@@ -18,6 +19,16 @@ public sealed class FolderRow
     public bool IsRoot { get; init; }
     public bool Expanded { get; set; }
     public List<FolderRow> Children { get; } = [];
+
+    /// <summary>並び替えでつかんでいる間は薄くする。</summary>
+    public double Fade => Moving ? 0.4 : 1;
+    bool _moving;
+    public bool Moving
+    {
+        get => _moving;
+        set { if (_moving == value) return; _moving = value; PropertyChanged?.Invoke(this, new(nameof(Fade))); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public Thickness Indent => new(Depth * 16, 0, 0, 0);
     public string CountText => Count.ToString("N0");
@@ -63,6 +74,12 @@ static class Folders
     /// <summary>エクスプローラーと同じ、数字を数として比べる並び順。</summary>
     public static readonly Comparer<string> Natural = Comparer<string>.Create(StrCmpLogicalW);
 
+    static readonly Comparer<string[]> ByLevel = Comparer<string[]>.Create((a, b) =>
+    {
+        for (int i = 0; i < Math.Min(a.Length, b.Length); i++) if (Natural.Compare(a[i], b[i]) is not 0 and var c) return c;
+        return a.Length - b.Length;
+    });
+
     /// <summary>写真を含むフォルダだけのツリー。枚数は配下すべての合計。</summary>
     public static List<FolderRow> Build(IReadOnlyCollection<Photo> photos, IEnumerable<string> roots, FolderRules rules)
     {
@@ -107,7 +124,11 @@ static class Folders
         var list = photos.ToList();
         var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (group == GroupMode.Folder)
-            foreach (var d in list.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase).Order(Natural)) rank[d] = rank.Count;
+        {
+            // 左のフォルダ一覧と同じ並び。登録した順に、その中は1階層ずつ名前順
+            int Root(string d) { for (int i = 0; i < roots.Count; i++) if (Library.IsUnder(d, roots[i])) return i; return roots.Count; }
+            foreach (var d in list.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Root).ThenBy(d => d.Split('\\'), ByLevel)) rank[d] = rank.Count;
+        }
 
         int KeyOf(Photo p) => group switch
         {

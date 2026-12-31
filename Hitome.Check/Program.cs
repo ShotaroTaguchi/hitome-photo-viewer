@@ -59,6 +59,7 @@ static class Program
         else if (part == "full") Full(photos);
         else if (part == "wall") WallMenu(photos);
         else if (part == "side") SideTab(photos);
+        else if (part == "order") Order(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -417,12 +418,12 @@ static class Program
     static void MoveMouse(MainWindow w, double x, double y) { w.TestPointer = new(x, y); w.PointerMoved(new(x, y), false); }
 
     /// <summary>マウス移動の入力を、WPFの入力処理から流す。その位置で一番手前にある窓にしか届かないので、ほかの確認と同時には使えない。</summary>
-    static void SendMouse(MainWindow w, double x, double y)
+    static void SendMouse(MainWindow w, double x, double y, int button = 0)
     {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         var asm = typeof(InputManager).Assembly;
         double d = VisualTreeHelper.GetDpi(w).DpiScaleX;
-        var act = Enum.ToObject(asm.GetType("System.Windows.Input.RawMouseActions")!, 0x10 | 0x2); // AbsoluteMove | Activate
+        var act = Enum.ToObject(asm.GetType("System.Windows.Input.RawMouseActions")!, 0x10 | 0x2 | button); // AbsoluteMove | Activate
         var report = asm.GetType("System.Windows.Input.RawMouseInputReport")!.GetConstructors(all)[0]
             .Invoke([InputMode.Foreground, Environment.TickCount, PresentationSource.FromVisual(w)!, act, (int)(x * d), (int)(y * d), 0, IntPtr.Zero]);
         var e = (InputEventArgs)asm.GetType("System.Windows.Input.InputReportEventArgs")!.GetConstructors(all)[0].Invoke([Mouse.PrimaryDevice, report]);
@@ -445,6 +446,111 @@ static class Program
         SendMouse(w, 600, 400); Pump(900);
         SendMouse(w, 2, 400); Pump(400);
         Check("左端の入力でフォルダ一覧が出る", w.SideShown && !w.BarShown);
+        w.Close();
+    }
+
+    /// <summary>登録したフォルダの並び替え。マウスは、WPFの入力処理から実際に流す。</summary>
+    static void Order(string root)
+    {
+        Console.WriteLine("-- フォルダの並び替え");
+        string a = Path.Combine(root, "2024"), b = Path.Combine(root, "2025"), c = Path.Combine(root, "テスト");
+        var w = Open();
+        w.AddRoots([a, b, c]);
+        Until(() => !w.Busy, 60000);
+        w.UpdateLayout();
+        // 裏のデスクトップでは実際のカーソル位置を読めず、WPFがマウスの捕捉を断るので、すでにこの窓の上にあることにする
+        const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var source = PresentationSource.FromVisual(w)!;
+        var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
+        void Over() => mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true); // 捕捉を放すたびに戻るので、押す前に毎回。間を空けるのは、ダブルクリックと数えさせないため
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == p);
+        string Now() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().Where(r => r.IsRoot).Select(r => r.Name));
+        Point In(string p, double fy = .5)
+        {
+            w.UpdateLayout();
+            var e = (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(p));
+            return e.TranslatePoint(new(150, e.ActualHeight * fy), w);
+        }
+        const int press = 0x40, release = 0x80;
+        void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
+        void Down(Point p) { Pump(550); Over(); SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, press); }
+        void To(Point p) { SendMouse(w, p.X, p.Y); Pump(30); }
+        void Up(Point p) { Hold(false); SendMouse(w, p.X, p.Y, release); Pump(30); }
+        void Alt(Key k)
+        {
+            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            typeof(KeyEventArgs).GetMethod("MarkSystem", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(e, null);
+            w.FolderList.RaiseEvent(e);
+            Pump(50);
+        }
+        Check("追加した順に並ぶ", Now() == "2024 2025 テスト", Now());
+
+        // ドラッグ
+        var p = In(c);
+        Down(p); Pump(30);
+        Check("つかんだだけでは選ばれない", w.FolderList.SelectedIndex == 0 && !w.FolderMoving);
+        To(new(p.X, p.Y - 10));
+        Check("動かすとつかめる", w.FolderMoving && w.DropLine.IsVisible && w.DragLabel.IsVisible && Row(c).Moving && !Row(b).Moving);
+        p = In(a, .2);
+        To(p);
+        Shot(w, "80-drag");
+        Check("離すまで順番は変わらない", Now() == "2024 2025 テスト", Now());
+        Up(p);
+        Check("いちばん上へ動かせる", Now() == "テスト 2024 2025" && !w.FolderMoving && !w.DropLine.IsVisible && !Row(c).Moving, Now());
+        Check("動かしても、選んでいるフォルダと写真は変わらない", w.FolderList.SelectedIndex == 0 && w.Photos.Items.Count == w.LibraryCount);
+        Check("すぐ保存される", Settings.Load().Roots.SequenceEqual([c, a, b]));
+        p = In(c); Down(p); var low = In(b); To(new(low.X, low.Y + 200)); Up(new(low.X, low.Y + 200));
+        Check("いちばん下へ動かせる", Now() == "2024 2025 テスト", Now());
+        p = In(a); Down(p); To(In(b)); bool held = w.FolderMoving; Key(w, System.Windows.Input.Key.Escape);
+        Check("Escでやめられる", held && !w.FolderMoving && !w.DropLine.IsVisible);
+        Up(In(b));
+        Check("やめたら順番も選択も変わらない", Now() == "2024 2025 テスト" && w.FolderList.SelectedIndex == 0, Now());
+        p = In(a); Down(p); To(In(c)); To(new(700, 400));
+        bool hidden = !w.DropLine.IsVisible;
+        Up(new(700, 400));
+        Check("一覧の外で離すと取り消し", hidden && Now() == "2024 2025 テスト", Now());
+        p = In(a); Down(p); To(In(c)); w.AddRoots([c]); Mouse.Capture(null); Pump(30);
+        Check("途中でほかの窓に移ったら取り消し", !w.FolderMoving && Now() == "2024 2025 テスト", Now());
+        Up(p);
+
+        // クリックはこれまでどおり
+        p = In(b); Down(p); Up(p);
+        Check("動かさなければ、クリックで選べる", (w.FolderList.SelectedItem as FolderRow)?.Path == b && w.Photos.Items.All(x => Library.IsUnder(x.Path, b)), w.CountText.Text);
+        var child = w.FolderList.Items.Cast<FolderRow>().First(r => r.Depth == 1);
+        p = In(child.Path!); Down(p); Pump(30); To(In(c)); Up(In(c));
+        Check("中のフォルダは動かない", Now() == "2024 2025 テスト" && !w.FolderMoving, Now());
+
+        // キーと右クリック
+        p = In(c); Down(p); Up(p);
+        Alt(System.Windows.Input.Key.Up);
+        Check("Alt+↑で上へ", Now() == "2024 テスト 2025" && (w.FolderList.SelectedItem as FolderRow)?.Path == c, Now());
+        Alt(System.Windows.Input.Key.Down); Alt(System.Windows.Input.Key.Down);
+        Check("Alt+↓で下へ。端では止まる", Now() == "2024 2025 テスト", Now());
+        var m = new ContextMenu(); w.AddMoveItems(m, a);
+        var items = m.Items.OfType<MenuItem>().ToArray();
+        items[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Check("右クリックで下へ。いちばん上では「上へ」を選べない", !items[0].IsEnabled && items[1].IsEnabled && Now() == "2025 2024 テスト", Now());
+
+        // 写真の並び
+        w.FolderList.SelectedIndex = 0;
+        w.SetView(SortMode.Name, GroupMode.Folder);
+        string[] Dirs() => w.Photos.Items.Select(x => x.Dir).Distinct().ToArray();
+        string[] Tree() { var l = new List<string>(); void Add(FolderRow r) { l.Add(r.Path!); r.Children.ForEach(Add); } foreach (var r in w.FolderList.Items.Cast<FolderRow>().Where(r => r.IsRoot)) Add(r); return l.Where(Dirs().Contains).ToArray(); }
+        Check("「フォルダごと」の写真も、左の一覧と同じ順", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(b), string.Join(" ", Dirs().Select(Path.GetFileName)));
+        w.MoveRoot(c, 0);
+        Check("並び替えると、写真の順もすぐ変わる", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(c), string.Join(" ", Dirs().Select(Path.GetFileName)));
+
+        // 左端から引き出しているとき、1枚表示のとき
+        w.Sidebar_Click(null, null);
+        w.OpenViewer(3); Until(() => w.View.ScreenReady);
+        var shown = w.Photos.Items[3].Path;
+        MoveMouse(w, 600, 400); MoveMouse(w, 2, 400); Pump(500);
+        p = In(b); Down(p); To(In(c, .2)); To(new(450, p.Y)); Pump(900);
+        Check("つかんでいる間は、引き出した一覧が引っ込まない", w.SideShown && w.FolderMoving);
+        To(In(c, .2)); Up(In(c, .2));
+        Check("1枚表示でも並び替えられて、写真はそのまま", w.ViewerOpen && Now() == "2025 テスト 2024" && w.Photos.Items[w.Photos.IndexOf(shown)].Path == shown, Now());
+        p = In(b); Down(p); Up(p); Pump(100);
+        Check("1枚表示から、クリックでその一覧へ", !w.ViewerOpen && (w.FolderList.SelectedItem as FolderRow)?.Path == b);
         w.Close();
     }
 
