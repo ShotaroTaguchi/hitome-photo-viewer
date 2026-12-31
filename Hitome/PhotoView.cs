@@ -216,6 +216,7 @@ sealed class PhotoView : FrameworkElement
         else { Clamp(); if (!_animating) _center = _toCenter; }
         if (_screen == null) LoadAll();
         else { _resized.Stop(); _resized.Start(); }
+        InvalidateVisual(); // この知らせは描いた後に届く。描き直さないと、読み直すまで前の倍率のまま残る
         Changed?.Invoke();
         Moved?.Invoke();
     }
