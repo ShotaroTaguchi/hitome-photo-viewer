@@ -1357,7 +1357,7 @@ static class Program
         Shot(w, "readme-list");
         w.Width = 1280; w.Height = 720 + chrome; w.UpdateLayout();
         w.OpenViewer(Math.Max(0, w.Photos.Items.ToList().FindIndex(p => p.Name == pick)));
-        Until(() => w.View.ScreenReady); Pump(500);
+        Until(() => w.View.ScreenReady); Pump(500); w.ShowBar(true, false);
         Shot(w, "readme-photo");
         w.Close();
         Directory.CreateDirectory(to);
