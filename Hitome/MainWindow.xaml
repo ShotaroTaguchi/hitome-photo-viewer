@@ -112,39 +112,32 @@
           <WrapPanel x:Name="ExifGear"/>
         </StackPanel>
       </Border>
-      <Grid x:Name="Chrome">
-        <Grid VerticalAlignment="Top" Margin="12" TextOptions.TextRenderingMode="Grayscale">
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Border Style="{StaticResource FloatBar}" HorizontalAlignment="Left">
-            <DockPanel>
-              <Button Style="{StaticResource IconBtn}" Content="&#xE72B;" ToolTip="一覧に戻る (Esc)" Click="Back_Click"/>
-              <StackPanel Margin="8,0,14,0" VerticalAlignment="Center">
-                <TextBlock x:Name="ViewName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="ViewSub" FontSize="12" Foreground="{DynamicResource Sub}" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-            </DockPanel>
-          </Border>
-          <Border Grid.Column="1" Style="{StaticResource FloatBar}" Margin="12,0,0,0" VerticalAlignment="Top">
-            <StackPanel Orientation="Horizontal">
-              <Button x:Name="ZoomBtn" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click"/>
-              <Button Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click"/>
-              <Button x:Name="ExifBtn" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="Exif_Click" Margin="4,0,0,0"/>
-              <Button x:Name="InfoBtn" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
-              <Button x:Name="ViewFullBtn" Style="{StaticResource IconBtn}" Content="&#xE740;" ToolTip="全画面 (F11)" Click="Full_Click" Margin="4,0,0,0"/>
-              <StackPanel x:Name="ViewWinBtns" Orientation="Horizontal" Margin="12,0,0,0" Visibility="Collapsed">
-                <Button Style="{StaticResource IconBtn}" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click"/>
-                <Button Style="{StaticResource IconBtn}" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す" Click="Restore_Click" Margin="4,0,0,0"/>
-                <Button Style="{StaticResource IconBtn}" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click" Margin="4,0,0,0"/>
-              </StackPanel>
-            </StackPanel>
-          </Border>
-        </Grid>
+      <Border x:Name="Info" Grid.Column="1" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,72,22,20"/></ScrollViewer>
+      </Border>
+      <!-- 上の帯は一覧と同じ高さ・同じ並びにして、行き来してもボタンの位置が変わらないようにする -->
+      <Grid x:Name="Chrome" Grid.ColumnSpan="2">
         <Button x:Name="PrevBtn" Style="{StaticResource IconBtn}" Background="{DynamicResource Float}" Content="&#xE76B;" Height="64" Width="40" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12" Click="Prev_Click"/>
         <Button x:Name="NextBtn" Style="{StaticResource IconBtn}" Background="{DynamicResource Float}" Content="&#xE76C;" Height="64" Width="40" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12" Click="Next_Click"/>
+        <Border x:Name="ViewBar" VerticalAlignment="Top" Background="{DynamicResource Float}" BorderBrush="{DynamicResource FloatLine}" BorderThickness="0,0,0,1">
+          <Border.RenderTransform><TranslateTransform x:Name="ViewShift"/></Border.RenderTransform>
+          <DockPanel x:Name="ViewTools" Height="56" Margin="8,0,12,0">
+            <Button Style="{StaticResource IconBtn}" Content="&#xE72B;" ToolTip="一覧に戻る (Esc)" Click="Back_Click"/>
+            <StackPanel x:Name="ViewWinBtns" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0" Visibility="Collapsed">
+              <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE921;" ToolTip="最小化" Click="Min_Click"/>
+              <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE923;" ToolTip="ウインドウに戻す" Click="Restore_Click"/>
+              <Button Style="{StaticResource IconBtn}" Width="48" Height="56" FontSize="12" Content="&#xE8BB;" ToolTip="Hitomeを閉じる" Click="Close_Click"/>
+            </StackPanel>
+            <Button x:Name="ViewFullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" ToolTip="全画面 (F11)" Click="Full_Click"/>
+            <Button x:Name="InfoBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE946;" ToolTip="右の情報パネル (I)" Click="Info_Click" Margin="4,0,0,0"/>
+            <Button x:Name="ExifBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Content="Exif" ToolTip="Exifを写真に重ねる (E)" Click="Exif_Click" Margin="4,0,0,0"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE838;" ToolTip="エクスプローラーで表示 (Ctrl+E)" Click="Reveal_Click"/>
+            <Button x:Name="ZoomBtn" DockPanel.Dock="Right" Style="{StaticResource Btn}" Width="64" Padding="0" ToolTip="全体表示 / 等倍 (ダブルクリック)" Click="Zoom_Click" Margin="8,0,0,0"/>
+            <TextBlock x:Name="ViewName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" VerticalAlignment="Center" Margin="8,0,0,3"/>
+            <TextBlock x:Name="ViewSub" Foreground="{DynamicResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,2,0,3"/>
+          </DockPanel>
+        </Border>
       </Grid>
-      <Border x:Name="Info" Grid.Column="1" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,20"/></ScrollViewer>
-      </Border>
     </Grid>
 
     <!-- 操作の手がかりを短く出す -->

@@ -42,8 +42,9 @@ public partial class MainWindow : Window
         _screen = new(this);
         _barTimer.Tick += (_, _) =>
         {
-            if (ViewerOpen || BarInUse) return;
+            if (BarInUse) return;
             ShowBar(false);
+            if (ViewerOpen) return;
             // 検索欄ごと隠れるので、絞り込んだままだと写真が消えたように見える
             if (Search.Text.Length > 0) Toast((null, $"「{Search.Text}」で絞り込み中"), (_full ? "Ctrl+F" : "Esc", _full ? "検索" : "解除"));
         };
@@ -59,7 +60,7 @@ public partial class MainWindow : Window
         // 日本語入力がオンのままだと、E や T などの1文字のキーが入力に取られる。文字を打つのは検索欄だけ
         foreach (var x in new DependencyObject[] { this, Photos, View, FolderList }) InputMethod.SetIsInputMethodEnabled(x, false);
         LayoutFull();
-        Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
+        LayoutInfo();
         foreach (var r in _s.Roots) _expanded.Add(r);
 
         Width = Math.Max(MinWidth, _s.Width);
@@ -77,6 +78,7 @@ public partial class MainWindow : Window
             else if (WindowState == WindowState.Normal) Dispatcher.BeginInvoke(_screen.Refit); // 最小化している間に変わった分
         };
         LocationChanged += (_, _) => { if (_full) Dispatcher.BeginInvoke(_screen.Follow); };
+        ViewBar.MouseLeftButtonDown += (_, e) => { if (_full && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
         TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
@@ -122,10 +124,14 @@ public partial class MainWindow : Window
             if (_syncing || FolderList.SelectedItem is not FolderRow r) return;
             _s.Folder = r.Path;
             if (r.Path == null) ClearSearch();
+            if (ViewerOpen) CloseViewer(); // 選んだフォルダの一覧を見せる
             Refresh(true);
         };
         FolderList.PreviewMouseLeftButtonUp += (_, e) =>
         {
+            // 1枚表示から、いま選んであるフォルダを押したときも、その一覧へ戻る
+            if (ViewerOpen && !_expanding && !OnCheckBox(e.OriginalSource) && (e.OriginalSource as FrameworkElement)?.DataContext is FolderRow) CloseViewer();
+            _expanding = false;
             // すでに選んであるときも、押せば本当に全部が出るようにする
             if (Search.Text.Length > 0 && !OnCheckBox(e.OriginalSource) && (e.OriginalSource as FrameworkElement)?.DataContext is FolderRow { Path: null }) { ClearSearch(); Refresh(true); }
         };
@@ -134,14 +140,6 @@ public partial class MainWindow : Window
         FolderList.PreviewMouseRightButtonUp += FolderList_RightClick;
 
         _idle.Tick += (_, _) => { if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
-        Viewer.MouseMove += (_, e) =>
-        {
-            var p = e.GetPosition(this);
-            if ((p - _lastMouse).Length < 3) return;
-            _lastMouse = p;
-            FadeChrome(true);
-        };
-
         PreviewMouseWheel += (_, e) =>
         {
             bool size = Keyboard.Modifiers == ModifierKeys.Control, gap = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
@@ -460,10 +458,16 @@ public partial class MainWindow : Window
             {
                 bool changed = _shown is { } s && (!s.SameFile(items[i]) || (!s.HasMeta && items[i].HasMeta && View.IsFit));
                 _index = i;
-                if (changed) ShowAt(i); else UpdateViewerText();
+                if (changed || _gone) ShowAt(i); else UpdateViewerText();
             }
-            else if (items.Count == 0) CloseViewer();
-            else ShowAt(Math.Min(_index, items.Count - 1));
+            else if (_shown is { } lost)
+            {
+                // 勝手に別の写真や一覧へ移らない。前後へ進めるよう、並びの中で本来あった場所を覚えておく
+                var with = Folders.Arrange(items.Append(lost), _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots).Items;
+                _index = with.FindIndex(p => p.Path == lost.Path);
+                Photos.Current = Math.Min(_index, items.Count - 1);
+                ShowGone();
+            }
         }
     }
 
@@ -561,9 +565,11 @@ public partial class MainWindow : Window
 
     void Expander_Down(object sender, MouseButtonEventArgs e)
     {
+        _expanding = true;
         if ((sender as FrameworkElement)?.DataContext is FolderRow r) Toggle(r);
         e.Handled = true;
     }
+    bool _expanding;
 
     void FolderList_KeyDown(object sender, KeyEventArgs e)
     {
@@ -645,7 +651,8 @@ public partial class MainWindow : Window
     /// <summary>画面の端に触れたら、隠してあるメニューやフォルダ一覧を引き出す。</summary>
     internal void PointerMoved(Point p, bool pressed)
     {
-        if (p.Y <= (_full ? 3 : 8)) ShowBar(true);
+        if (ViewerOpen && (p - _lastMouse).Length >= 3) { _lastMouse = p; FadeChrome(true); }
+        if (p.Y <= (_full ? 3 : 8) && !(ViewerOpen && pressed)) ShowBar(true);
         // 左端は、通り過ぎただけでは出さず、一瞬止まったら出す
         if (p.X > EdgeZone || pressed) _edge.Stop();
         else if (!_edge.IsEnabled) _edge.Start();
@@ -659,8 +666,24 @@ public partial class MainWindow : Window
     bool SideDocked => Wall ? _wallSide : _s.Sidebar;
     internal bool SideShown => _side && Side.IsVisible;
 
+    /// <summary>全画面の1枚表示。写真だけを見せ、メニューもフォルダ一覧も端から出す。</summary>
+    bool ViewFull => ViewerOpen && _full;
+
+    /// <summary>フォルダ一覧を、1枚表示の上に重ねられる場所へ移す(戻す)。裏の一覧の幅は変えない。</summary>
+    void LendSide(bool lend)
+    {
+        var to = lend ? (Grid)Content : Browser;
+        if (Side.Parent == to) return;
+        Browser.ColumnDefinitions[0].MinWidth = lend && SideDocked ? Side.Width : 0;
+        ((Grid)Side.Parent).Children.Remove(Side);
+        to.Children.Add(Side);
+        if (lend) Side.BorderThickness = new(0, 0, 1, 0);
+        PinBtn.Visibility = lend ? Visibility.Hidden : Visibility.Visible; // 固定すると写真が縮むので、1枚表示では使わない
+    }
+
     void LayoutSide()
     {
+        LendSide(false);
         bool docked = SideDocked;
         _side = false;
         _sideTimer.Stop();
@@ -703,15 +726,16 @@ public partial class MainWindow : Window
     /// <summary>固定していないフォルダ一覧を、左端から引き出す(しまう)。</summary>
     internal void ShowSide(bool on, bool animate = true)
     {
-        if (SideDocked || ViewerOpen || on == _side) return;
+        if ((ViewerOpen ? !_full : SideDocked) || on == _side) return;
         _side = on;
+        if (on && ViewerOpen) { LendSide(true); ShowArrow(PrevBtn, false); HideToast(null, EventArgs.Empty); }
         if (on) { Side.Visibility = Visibility.Visible; _sideTimer.Start(); }
         else
         {
             _sideTimer.Stop();
-            if (Side.IsKeyboardFocusWithin) Photos.Focus();
+            if (Side.IsKeyboardFocusWithin) { if (ViewerOpen) View.Focus(); else Photos.Focus(); }
         }
-        if (animate) Slide(SideShift, System.Windows.Media.TranslateTransform.XProperty, on, -Side.Width - 2, () => { if (!_side && !SideDocked) Side.Visibility = Visibility.Collapsed; });
+        if (animate) Slide(SideShift, System.Windows.Media.TranslateTransform.XProperty, on, -Side.Width - 2, () => { if (!_side && (ViewFull || !SideDocked)) Side.Visibility = Visibility.Collapsed; });
     }
 
     /// <summary>画面の外との間を滑らせる。</summary>
@@ -799,7 +823,7 @@ public partial class MainWindow : Window
         return m;
     }
 
-    Photo? Target => ViewerOpen ? _shown : Photos.Current >= 0 && Photos.Current < Photos.Items.Count ? Photos.Items[Photos.Current] : null;
+    Photo? Target => ViewerOpen ? _gone ? null : _shown : Photos.Current >= 0 && Photos.Current < Photos.Items.Count ? Photos.Items[Photos.Current] : null;
 
     internal void GoToFolder(string dir)
     {
@@ -851,8 +875,24 @@ public partial class MainWindow : Window
         Browser.Visibility = Visibility.Hidden;
         View.Focus();
         ShowAt(i);
-        FadeChrome(true);
+        LayoutSide();
+        LayoutView();
+        if (_full && !_hinted) Toast(("Esc", "一覧に戻る"), ("← →", "前後の写真"), ("上端", "メニュー"), ("左端", "フォルダ"));
+        _hinted |= _full;
     }
+    bool _hinted;
+
+    /// <summary>見ている写真が表示の対象から外れたとき。</summary>
+    bool _gone;
+    void ShowGone()
+    {
+        if (!_gone) { _gone = true; View.Clear(); SetExif(null); InfoPanel.Children.Clear(); }
+        UpdateViewerText();
+    }
+    string GoneText => _shown is not { } p ? ""
+        : !_s.Roots.Any(r => Library.IsUnder(p.Path, r)) ? "一覧から外したフォルダの写真です"
+        : !_all.Any(x => x.Path == p.Path) ? "この写真は見つかりません\n移動または削除されたようです"
+        : "写真がありません";
 
     void ShowAt(int i)
     {
@@ -860,6 +900,7 @@ public partial class MainWindow : Window
         if (i < 0 || i >= items.Count) return;
         bool back = i < _index;
         _index = i;
+        _gone = false;
         _shown = items[i];
         _viewPath = _shown.Path;
         Photos.Current = i;
@@ -871,7 +912,12 @@ public partial class MainWindow : Window
         _ = UpdateInfo();
     }
 
-    internal void Step(int d) => ShowAt(Math.Clamp(_index + d, 0, Photos.Items.Count - 1));
+    /// <summary>前後の写真へ。対象から外れた写真は、ないものとして飛ばす。</summary>
+    internal void Step(int d)
+    {
+        if (_gone) ShowAt(d > 0 ? _index : _index - 1);
+        else ShowAt(Math.Clamp(_index + d, 0, Photos.Items.Count - 1));
+    }
 
     internal void CloseViewer()
     {
@@ -881,6 +927,7 @@ public partial class MainWindow : Window
         Viewer.Cursor = null;
         Viewer.Visibility = Visibility.Collapsed;
         _index = -1;
+        _gone = false;
         _viewPath = null;
         _shown = null;
         View.Clear();
@@ -897,11 +944,11 @@ public partial class MainWindow : Window
     {
         if (_shown is not { } p) return;
         ViewName.Text = p.Name;
-        ViewSub.Text = $"{_index + 1:N0} / {Photos.Items.Count:N0}   ·   {p.Date:yyyy/MM/dd HH:mm}   ·   {Folders.Relative(p.Dir, _s.Roots)}";
+        ViewSub.Text = (_gone ? "" : $"{_index + 1:N0} / {Photos.Items.Count:N0}   ·   ") + $"{p.Date:yyyy/MM/dd HH:mm}   ·   {Folders.Relative(p.Dir, _s.Roots)}";
         ZoomBtn.Content = View.IsFit ? "全体" : $"{View.ZoomPercent:0}%";
-        ViewError.Text = View.Error ?? (View.Fetching ? "ダウンロード中…" : "");
+        ViewError.Text = _gone ? GoneText : View.Error ?? (View.Fetching ? "ダウンロード中…" : "");
         PrevBtn.Visibility = _index > 0 ? Visibility.Visible : Visibility.Hidden;
-        NextBtn.Visibility = _index < Photos.Items.Count - 1 ? Visibility.Visible : Visibility.Hidden;
+        NextBtn.Visibility = _index < Photos.Items.Count - (_gone ? 0 : 1) ? Visibility.Visible : Visibility.Hidden;
     }
 
     readonly Dictionary<string, Task<Exif>> _exifs = [];
@@ -911,10 +958,10 @@ public partial class MainWindow : Window
 
     async Task UpdateInfo()
     {
-        if (_shown is not { } p) return;
+        if (_shown is not { } p || _gone) return;
         var task = ExifOf(p);
         if (!task.IsCompleted) { SetExif(null); await task; } // 先読み済みなら、待たずにそのまま切り替わる
-        if (_shown?.Path != p.Path) return;
+        if (_shown?.Path != p.Path || _gone) return;
         var exif = task.Result;
         SetExif(exif);
         if (!_s.ShowInfo) return;
@@ -1054,9 +1101,11 @@ public partial class MainWindow : Window
         bool wall = Wall;
         LayoutBar();
         LayoutSide();
+        LayoutView();
         Photos.Wall = wall;
         WinBtns.Visibility = wall ? Visibility.Visible : Visibility.Collapsed;
         Toolbar.Margin = new(8, 0, wall ? 0 : 12, 0);
+        ViewTools.Margin = new(8, 0, _full ? 0 : 12, 0);
         ViewWinBtns.Visibility = _full ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in new[] { FullBtn, ViewFullBtn })
         {
@@ -1066,13 +1115,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
-    bool BarInUse => Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
+    bool BarInUse => ViewerOpen ? (Mouse.Captured is System.Windows.Media.Visual c && ViewBar.IsAncestorOf(c)) || (PointerIn is { } q && q.Y < ViewBar.ActualHeight + 16) : Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
         || (PointerIn is { } p ? p.Y < TopBar.ActualHeight + 16 : InTitleBar(CursorAt()));
 
     /// <summary>固定していないメニューを、上端から引き出す(しまう)。</summary>
     internal void ShowBar(bool on, bool animate = true)
     {
-        if (BarDocked || ViewerOpen || on == _bar) return;
+        if (ViewerOpen) { ShowViewBar(on); return; }
+        if (BarDocked || on == _bar) return;
         _bar = on;
         if (on) { TopBar.Visibility = Visibility.Visible; HideToast(null, EventArgs.Empty); _barTimer.Start(); }
         else
@@ -1084,11 +1134,50 @@ public partial class MainWindow : Window
     }
     internal bool BarShown => _bar && TopBar.IsVisible;
 
+    bool _viewBar;
+    /// <summary>全画面の1枚表示で、上のバーを上端から引き出す(しまう)。</summary>
+    void ShowViewBar(bool on)
+    {
+        if (!_full || on == _viewBar) return;
+        _viewBar = on;
+        if (on) { ViewBar.Visibility = Visibility.Visible; HideToast(null, EventArgs.Empty); _barTimer.Start(); }
+        else
+        {
+            _barTimer.Stop();
+            if (ViewBar.IsKeyboardFocusWithin) View.Focus();
+        }
+        Slide(ViewShift, System.Windows.Media.TranslateTransform.YProperty, on, -58, () => { if (!_viewBar && ViewFull) ViewBar.Visibility = Visibility.Collapsed; });
+    }
+
+    void LayoutView()
+    {
+        if (!ViewerOpen) return;
+        _viewBar = false;
+        _barTimer.Stop();
+        ViewShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
+        ViewBar.Visibility = _full ? Visibility.Collapsed : Visibility.Visible;
+        Chrome.BeginAnimation(OpacityProperty, null);
+        FadeChrome(true);
+        if (_full) foreach (var b in new[] { PrevBtn, NextBtn }) ShowArrow(b, false); // マウスを左右へ寄せるまで出さない
+    }
+
+    /// <summary>前後の矢印。隠している間は押せない。</summary>
+    static void ShowArrow(Button b, bool on)
+    {
+        if (b.IsHitTestVisible == on) return;
+        b.IsHitTestVisible = on;
+        b.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 100 : 200)));
+    }
+
     void FadeChrome(bool on)
     {
         _idle.Stop();
         if (on) _idle.Start();
         Viewer.Cursor = on ? null : Cursors.None;
+        double zone = Math.Clamp(View.ActualWidth * 0.15, 120, 260), right = View.ActualWidth - _lastMouse.X;
+        ShowArrow(PrevBtn, !_full || (on && !_side && _lastMouse.X < zone));
+        ShowArrow(NextBtn, !_full || (on && right >= 0 && right < zone));
+        if (_full) { Chrome.IsHitTestVisible = true; return; }
         Chrome.IsHitTestVisible = on;
         Chrome.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(on ? 100 : 300)));
     }
@@ -1130,15 +1219,21 @@ public partial class MainWindow : Window
         _screen.Set(on, cover);
         string esc = cover ? "全画面を終了" : "ウインドウに戻す";
         if (!hint) HideToast(null, EventArgs.Empty);
-        else if (ViewerOpen) Toast(("Esc", _coverInViewer ? esc : "一覧に戻る"), ("E", "Exif"), ("I", "情報パネル"));
+        else if (ViewerOpen) { _hinted = true; Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("I", "情報パネル"), ("Esc", _coverInViewer ? esc : "一覧に戻る")); }
         else Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("Ctrl+ホイール", "大きさ"), ("Esc", esc));
+    }
+
+    void LayoutInfo()
+    {
+        Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
+        NextBtn.Margin = new(12, 12, 12 + (_s.ShowInfo ? Info.Width : 0), 12); // 矢印は写真の右端に置く
     }
 
     internal void ToggleInfo()
     {
         _s.ShowInfo = !_s.ShowInfo;
         UpdateToggles();
-        Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
+        LayoutInfo();
         _ = UpdateInfo();
     }
 
