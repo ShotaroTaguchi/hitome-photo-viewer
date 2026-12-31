@@ -63,6 +63,7 @@ static class Program
         else if (part == "rename") Rename(photos);
         else if (part == "pins") Pins(photos);
         else if (part == "wheel") Wheel(photos);
+        else if (part == "fast") Fast(args[0]);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -1327,6 +1328,7 @@ static class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     /// <summary>WPFではなくWindowsから見て、表示されているか。</summary>
     static bool Visible(Window w) => IsWindowVisible(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern bool CreateHardLink(string to, string from, IntPtr none);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr wp, IntPtr lp);
 
     static void Zoom(string root)
@@ -1367,6 +1369,43 @@ static class Program
             var gaps = times.Prepend(0).Zip(times, (a, b) => b - a).ToArray();
             Console.WriteLine($"     {(i % 2 == 0 ? "拡大" : "戻す")} 呼び出し {call:0}ms / コマ間隔 最大 {gaps.Max():0}ms / GC {GC.CollectionCount(2) - gc} / {string.Join(" ", gaps.Take(16).Select(g => g.ToString("0")))}");
         }
+        w.Close();
+    }
+
+    /// <summary>ホイールで素早く通り過ぎても、途中が黒くならず、止まった写真と一覧がすぐに出る。</summary>
+    static void Fast(string work)
+    {
+        Console.WriteLine("-- 素早い移動");
+        Process.GetCurrentProcess().ProcessorAffinity = 0xF; // 速いPCでも差が出るように
+        var root = Path.Combine(work, "fast");
+        Directory.CreateDirectory(root);
+        var one = Path.Combine(root, "000.jpg");
+        if (!File.Exists(one)) Samples.MakeNoise(one, 6000, 4000);
+        const int all = 300;
+        for (int i = 1; i < all; i++) if (Path.Combine(root, $"{i:000}.jpg") is var to && !File.Exists(to)) CreateHardLink(to, one, 0); // 中身は1枚分しか場所を取らない
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount == all && !w.Busy, 90000); // 小さな画像も作り終えるまで待つ
+        w.ToggleTile(); w.SizeSlider.Value = Math.Log(400); Pump(500);
+        int black = 0, n = 0;
+        void Run(int d) { black = n = 0; for (int i = 0; i < 150; i++) { w.Step(d); Pump(25); n++; if (w.View.Shown == null) black++; } }
+        double Wait(Func<bool> f) { var sw = Stopwatch.StartNew(); return Until(f, 20000) ? sw.Elapsed.TotalMilliseconds : 99999; }
+        w.OpenViewer(20); Until(() => w.View.ScreenReady); Pump(600);
+        Run(1);
+        double wait = Wait(() => w.View.ScreenReady);
+        Check("素早く送っている間も、黒くならない", black <= n / 20, $"黒 {black} / {n}回");
+        Check("止まった写真は、すぐにはっきり出る", wait < 1000, $"{wait:0}ms");
+        Pump(500); Run(-1);
+        wait = Wait(() => w.View.ScreenReady);
+        Check("戻るときも同じ", black <= n / 20 && wait < 1000, $"黒 {black} / {n}回 {wait:0}ms");
+        Pump(500); Run(1);
+        w.SizeSlider.Value = w.SizeSlider.Minimum;
+        w.CloseViewer(); w.UpdateLayout();
+        int Holes() { int k = 0; for (double y = 5; y < w.Photos.ActualHeight; y += 40) for (double x = 5; x < w.Photos.ActualWidth; x += 40) if (w.Photos.HitTest(new(x, y)) is >= 0 and var i && w.Photos.Loader!.Get(w.Photos.Items[i], ThumbSize.Small) == null) k++; return k; }
+        int first = Holes();
+        wait = Wait(() => Holes() == 0);
+        Check("素早く送ってすぐ一覧に戻っても、穴あきのままにならない", wait < 1000, $"はじめ {first}か所 → {wait:0}ms");
+        Shot(w, "99-fast-list");
         w.Close();
     }
 
@@ -1470,13 +1509,13 @@ static class Program
         var old = new Photo(a, ph.Size, ph.MtimeUtc - 10000000, false).With(ph.W, ph.H, 1, null);
         var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var cache = (System.Collections.IDictionary)typeof(PhotoView).GetField("_cache", bf)!.GetValue(w.View)!;
-        var slow = new TaskCompletionSource<BitmapSource?>();
+        var slow = new TaskCompletionSource<(BitmapSource?, string?, bool)>();
         cache[(string)typeof(PhotoView).GetMethod("CacheKey", bf)!.Invoke(w.View, [old])!] = slow.Task;
         w.View.Show(old, null, null); Pump(100);
         w.View.Show(ph, null, null); Until(() => w.View.ScreenReady); Pump(200);
         var fresh = w.View.Shown;
         var stale = BitmapSource.Create(30, 20, 96, 96, PixelFormats.Bgr24, null, new byte[1800], 90); stale.Freeze();
-        slow.SetResult(stale); Pump(300);
+        slow.SetResult((stale, null, false)); typeof(PhotoView).GetMethod("LoadAll", bf)!.Invoke(w.View, null); Pump(300); // 読み終えると呼ばれる処理
         Check("書き出し直した写真を、古い画像で上書きしない", fresh != null && ReferenceEquals(w.View.Shown, fresh));
 
         // このスレッドの中だけで、Ctrlを押したことにする

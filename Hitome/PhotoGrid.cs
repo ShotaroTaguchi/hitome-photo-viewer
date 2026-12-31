@@ -383,6 +383,7 @@ sealed class PhotoGrid : FrameworkElement
             for (int r = Math.Max(0, a); r < Math.Min(b, _rows.Count); r++)
                 for (int i = _rows[r].Start; i < _rows[r].Start + _rows[r].Count; i++) yield return Items[i];
         }
+        if (!IsVisible) return; // 1枚表示の裏では、そちらの写真を先に読む
         int page = Math.Max(1, last - first);
         Loader.Want(Rows(first, last).ToArray(), Rows(last, last + page).Concat(Rows(first - page / 2, first)), size);
         if (_exif) Exifs.Want(Rows(first, last + page).Concat(Rows(first - page / 2, first)));

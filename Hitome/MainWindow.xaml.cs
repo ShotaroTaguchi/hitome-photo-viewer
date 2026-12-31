@@ -87,6 +87,7 @@ public partial class MainWindow : Window
         TopBar.MouseLeftButtonDown += (_, e) => { if (Wall && e.ClickCount == 2) { RestoreWindow(); e.Handled = true; } };
 
         _loader.Loaded += Photos.QueueRedraw;
+        _loader.Loaded += View.QueueThumb;
         _lib.Renamed += (from, to) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnRenamed(from, to));
         _lib.Changed += all => Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnLibrary(all));
         _lib.Status += t => { int round = _lib.Round; Dispatcher.BeginInvoke(() => { if (t != null || round == _lib.Round) OnStatus(t); }); };
@@ -1028,7 +1029,12 @@ public partial class MainWindow : Window
         Photos.Current = i;
         var next = i + 1 < items.Count ? items[i + 1] : null;
         var prev = i > 0 ? items[i - 1] : null;
+        // 素早く送っても黒くならないよう、進む向きの小さな画像を先に読んでおく
+        int dir = back ? -1 : 1;
+        _loader.Want([_shown], Enumerable.Range(1, 30).Select(k => i + dir * k).Concat(Enumerable.Range(1, 6).Select(k => i - dir * k))
+            .Where(k => k >= 0 && k < items.Count).Select(k => items[k]), ThumbSize.Normal);
         View.Show(_shown, back ? prev : next, back ? next : prev);
+        _near = new[] { _shown, next, prev }.Where(p => p != null).Select(p => p!.Key).ToArray();
         foreach (var k in _exifs.Keys.Where(k => k != _shown.Key && k != next?.Key && k != prev?.Key).ToArray()) _exifs.Remove(k);
         foreach (var n in new[] { next, prev }) if (n is { Cloud: false }) ExifOf(n);
         _ = UpdateInfo();
@@ -1086,7 +1092,12 @@ public partial class MainWindow : Window
     readonly Dictionary<string, Task<Exif>> _exifs = [];
     Exif? _exif;
 
-    Task<Exif> ExifOf(Photo p) => _exifs.TryGetValue(p.Key, out var t) ? t : _exifs[p.Key] = Task.Run(() => Imaging.ReadExif(p));
+    Task<Exif> ExifOf(Photo p) => _exifs.TryGetValue(p.Key, out var t) ? t : _exifs[p.Key] = Task.Run(async () =>
+    {
+        if (p.Cloud) await Task.Delay(250); // 通り過ぎただけでダウンロードしない
+        return _near.Contains(p.Key) ? Imaging.ReadExif(p) : Exif.None; // 通り過ぎた写真は読まない。戻ってきたら読み直す
+    });
+    volatile string[] _near = [];
 
     async Task UpdateInfo()
     {
