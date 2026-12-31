@@ -23,7 +23,6 @@ sealed class PhotoGrid : FrameworkElement
     readonly record struct Row(double Y, double H, int Start, int Count, int Group);
 
     // 写真の上に重ねる色は、配色によらず同じにする
-    static readonly Brush Shade = Frozen("#B0000000"), Fore = Frozen("#F2F2F2"), Light = Frozen("#1EFFFFFF");
     static readonly Typeface Heading = new("Noto Serif JP, Yu Mincho, Sitka Heading");
     static readonly Typeface Regular = new("Segoe UI Variable Text, Noto Sans JP, Yu Gothic UI");
 
@@ -113,7 +112,7 @@ sealed class PhotoGrid : FrameworkElement
     public bool Wall
     {
         get => _wall;
-        set { _wall = value; _byKey = false; InvalidateVisual(); }
+        set { _wall = value; _byKey = false; InvalidateVisual(); Pointed?.Invoke(); }
     }
 
     /// <summary>正方形に切り抜いて敷き詰める。</summary>
@@ -126,7 +125,22 @@ sealed class PhotoGrid : FrameworkElement
     public int Current
     {
         get => _current;
-        set { _current = value; InvalidateVisual(); }
+        set { _current = value; InvalidateVisual(); Pointed?.Invoke(); }
+    }
+
+    /// <summary>青い枠の付いている写真。全画面では、キーで選んだときだけ枠を出す。</summary>
+    public int Ringed => _wall && !_byKey ? -1 : _current;
+    /// <summary>マウスを乗せている写真。</summary>
+    public int Hovered => _hover;
+    /// <summary>マウスを乗せている写真か、青い枠の写真が変わった。</summary>
+    public event Action? Pointed;
+
+    internal void Hover(int i)
+    {
+        if (i == _hover) return;
+        _hover = i;
+        Cursor = i >= 0 ? Cursors.Hand : null;
+        Pointed?.Invoke();
     }
 
     public void SetItems(IReadOnlyList<Photo> items, IReadOnlyList<PhotoGroup> groups, bool toTop)
@@ -139,6 +153,7 @@ sealed class PhotoGrid : FrameworkElement
         _current = cur == null ? -1 : IndexOf(cur);
         Layout();
         Restore(mark);
+        Pointed?.Invoke();
     }
 
     public int IndexOf(string path)
@@ -308,7 +323,7 @@ sealed class PhotoGrid : FrameworkElement
         double Snap(double v) => Math.Round(v * dpi) / dpi;
         Brush cellBrush = Theme.Get("Cell"), sub = Theme.Get("Sub");
         var ring = new Pen(Theme.Get("Accent"), 3);
-        int ringed = _wall && !_byKey ? -1 : _current;
+        int ringed = Ringed;
         // タイルは短辺が枠を満たす必要があるので、同じ大きさでも細かい画像が要る
         double need = _drawn * dpi;
         var size = need <= (_tile ? ThumbLoader.SmallPx / 1.5 : ThumbLoader.SmallPx) ? ThumbSize.Small : need <= 470 ? ThumbSize.Normal
@@ -338,7 +353,6 @@ sealed class PhotoGrid : FrameworkElement
                         dc.DrawImage(b, new Rect(cell.X + (cell.Width - w) / 2, cell.Y + (cell.Height - t) / 2, w, t));
                         dc.Pop();
                         if (_exif) DrawExif(dc, p, cell, dpi);
-                        if (i == _hover) dc.DrawRectangle(Light, null, cell);
                         if (i == ringed) dc.DrawRectangle(null, ring, Rect.Inflate(cell, -1.5, -1.5));
                         continue;
                     }
@@ -358,13 +372,7 @@ sealed class PhotoGrid : FrameworkElement
                         DrawText(dc, p.Cloud ? "オンラインのみ\n" + p.Name : "表示できません\n" + p.Name, Regular, 12, sub,
                             new Point(cell.X + 10, cell.Y + 10), cell.Width - 20, dpi);
                 }
-                bool labeled = _exif && DrawExif(dc, p, cell, dpi);
-                if (i == _hover && cell.Height > 60)
-                {
-                    double y = labeled ? cell.Y : cell.Bottom - 26; // Exifが下にあるときは、名前を上に出す
-                    dc.DrawRectangle(Shade, null, new Rect(cell.X, y, cell.Width, 26));
-                    DrawText(dc, p.Name, Regular, 12, Fore, new Point(cell.X + 8, y + 4), cell.Width - 16, dpi);
-                }
+                if (_exif) DrawExif(dc, p, cell, dpi);
                 if (i == ringed) dc.DrawRectangle(null, ring, Rect.Inflate(cell, -1.5, -1.5));
             }
         }
@@ -496,12 +504,8 @@ sealed class PhotoGrid : FrameworkElement
         return -1;
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        int h = HitTest(e.GetPosition(this));
-        if (h != _hover) { _hover = h; Cursor = h >= 0 ? Cursors.Hand : null; InvalidateVisual(); }
-    }
-    protected override void OnMouseLeave(MouseEventArgs e) { _hover = -1; InvalidateVisual(); }
+    protected override void OnMouseMove(MouseEventArgs e) => Hover(HitTest(e.GetPosition(this)));
+    protected override void OnMouseLeave(MouseEventArgs e) => Hover(-1);
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {

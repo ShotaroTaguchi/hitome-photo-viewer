@@ -90,13 +90,18 @@ sealed class ExifCache
     /// <summary>1枚読めるごとに、裏のスレッドから呼ばれる。</summary>
     public event Action? Loaded;
 
+    readonly HashSet<string> _unread = []; // ドライブが外れているなどで開けなかった。「Exifなし」とは区別する
+
+    /// <summary>開けなかった写真を、もう一度試せるようにする。</summary>
+    public void Retry() { lock (_lock) _unread.Clear(); }
+
     public Exif? Get(Photo p) => _done.GetValueOrDefault(p.Key);
 
     public void Want(IEnumerable<Photo> photos)
     {
         lock (_lock)
         {
-            _queue = new(photos.Where(p => !p.Cloud && !_done.ContainsKey(p.Key)));
+            _queue = new(photos.Where(p => !p.Cloud && !_done.ContainsKey(p.Key) && !_unread.Contains(p.Key)));
             for (; _running < Math.Min(2, _queue.Count); _running++) Task.Run(Work);
         }
     }
@@ -107,7 +112,8 @@ sealed class ExifCache
         {
             Photo? p;
             lock (_lock) if (!_queue.TryDequeue(out p)) { _running--; return; }
-            if (_done.TryAdd(p.Key, Imaging.ReadExif(p))) Loaded?.Invoke();
+            if (Imaging.TryReadExif(p) is not { } e) lock (_lock) _unread.Add(p.Key);
+            else if (_done.TryAdd(p.Key, e)) Loaded?.Invoke();
         }
     }
 }

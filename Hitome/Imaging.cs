@@ -13,6 +13,23 @@ static class Imaging
         ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".tif", ".tiff", ".bmp", ".gif",
         ".webp", ".heic", ".heif", ".hif", ".avif", ".jxl",
     };
+    /// <summary>透明な部分を持てる形式か。</summary>
+    public static bool MayBeClear(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".bmp");
+
+    /// <summary>実際に透明な部分があるか。</summary>
+    public static bool HasClear(BitmapSource b)
+    {
+        if (b.Format != PixelFormats.Bgra32 && b.Format != PixelFormats.Pbgra32)
+        {
+            if (b.Palette is not { } pal || !pal.Colors.Any(c => c.A < 255)) return false;
+            b = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0);
+        }
+        var px = new byte[b.PixelWidth * 4 * b.PixelHeight];
+        b.CopyPixels(px, b.PixelWidth * 4, 0);
+        for (int i = 3; i < px.Length; i += 4) if (px[i] < 255) return true;
+        return false;
+    }
+
     public static bool IsPhoto(ReadOnlySpan<char> name) => Exts.Contains(Path.GetExtension(name).ToString());
 
     static FileStream Open(string path) =>
@@ -121,7 +138,10 @@ static class Imaging
     }
 
     /// <summary>撮影情報。無い項目は null。</summary>
-    public static Exif ReadExif(Photo p)
+    public static Exif ReadExif(Photo p) => TryReadExif(p) ?? Exif.None;
+
+    /// <summary>ファイルを開けなかったときは null。</summary>
+    public static Exif? TryReadExif(Photo p)
     {
         try
         {
@@ -140,6 +160,7 @@ static class Imaging
                 D("System.Photo.ExposureTime") is { } t ? (t < 0.3 ? $"1/{Math.Round(1 / t)}" : $"{t:0.#}") : null,
                 D("System.Photo.ISOSpeed") is { } iso ? $"{iso:0}" : null);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         catch { return Exif.None; }
     }
 }

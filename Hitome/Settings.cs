@@ -34,6 +34,8 @@ public sealed class Settings
     public bool Maximized { get; set; }
     /// <summary>新しい版があるかを、起動したときに確かめる。</summary>
     public bool CheckUpdates { get; set; } = true;
+    /// <summary>前回動かした版。1.13までの設定には書かれていない。</summary>
+    public string? LastVersion { get; set; }
 
     /// <summary>設定・索引・サムネイルの保存先。環境変数 HITOME_DATA で変更できる。</summary>
     public static string DataDir { get; } =
@@ -53,21 +55,23 @@ public sealed class Settings
         for (int i = 0; ; i++)
         {
             try { return (JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Json) ?? new()).Checked(); }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return First(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // ほかのソフトが使っている間は少し待つ。それでも読めなければ、元の設定を既定値で上書きしない
-                if (i >= 5) return new() { _unread = true };
+                if (i >= 5) { var s = First(); s._unread = true; return s; }
                 Thread.Sleep(100);
             }
             catch
             {
                 try { File.Copy(FilePath, FilePath + ".bad", true); } catch { } // 壊れた設定は、手で戻せるように残す
-                return new();
+                return First();
             }
         }
     }
     bool _unread;
+    /// <summary>前の設定がないときの初期値。更新した後とは区別する。</summary>
+    static Settings First() => new() { LastVersion = Updater.Current.ToString() };
 
     /// <summary>手での編集や版の違いで入りうる、扱えない値を直す。</summary>
     Settings Checked()

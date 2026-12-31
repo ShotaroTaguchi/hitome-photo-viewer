@@ -1,4 +1,4 @@
-// 動作確認用。テスト写真を作り、画面外に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
+// 動作確認用。テスト写真を作り、画面に出ない場所に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
 //   Hitome.Check <作業フォルダ> samples|decode|browse|large
 //   Hitome.Check <作業フォルダ> shots <写真フォルダ> <出力先> [1枚表示にするファイル名]  READMEの画像を撮る
 // samples を先に1回実行しておけば、残りは同時に実行できる。
@@ -38,6 +38,8 @@ static class Program
             Samples.MakeWideGamut(Path.Combine(photos, "テスト", "wide_gamut.jpg"));
             return 0;
         }
+        // 裏のデスクトップでは描画の間隔が乱れるので、動きの途中を測る2つだけは、ふだんのデスクトップの画面外で動かす
+        if (part is not ("zoom" or "safe") && Hidden.Run(args) is { } code) return code;
         var data = Path.Combine(_work, "data-" + part);
         if (Directory.Exists(data)) Directory.Delete(data, true);
         Environment.SetEnvironmentVariable("HITOME_DATA", data);
@@ -57,9 +59,12 @@ static class Program
         else if (part == "full") Full(photos);
         else if (part == "wall") WallMenu(photos);
         else if (part == "side") SideTab(photos);
+        else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
         else if (part == "update") Update(photos);
+        else if (part == "unread") Unread(photos);
+        else if (part == "same") Same(photos);
         else Large(many);
         Console.WriteLine(_fail == 0 ? "すべて成功" : $"{_fail}件失敗");
         return _fail;
@@ -115,6 +120,7 @@ static class Program
         using var fs = File.Create(Path.Combine(_work, name + ".png"));
         e.Save(fs);
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
     static void Key(MainWindow w, Key k) => w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = UIElement.PreviewKeyDownEvent });
 
     static string ExifText(MainWindow w) => string.Join(" | ", w.ExifMain.Children.Cast<TextBlock>().Concat(w.ExifGear.Children.Cast<TextBlock>())
@@ -232,8 +238,9 @@ static class Program
         Pump(800);
         var bigPhoto = w.Photos.Items.First(p => p.W == 6000);
         double cellPx = w.Photos.ActualWidth / Math.Round(w.Photos.ActualWidth / 420) * VisualTreeHelper.GetDpi(w).DpiScaleX;
-        int px = w.Photos.Loader!.Get(bigPhoto, ThumbSize.Large)?.PixelWidth ?? 0;
-        Check("タイルの大きさに見合う解像度", px == (cellPx > 470 ? 1400 : 640), $"枠 {cellPx:0}px / 画像 {px}px");
+        int px = 0, want = cellPx > 470 ? 1400 : 640;
+        for (int i = 0; i < 50 && px != want; i++) { px = w.Photos.Loader!.Get(bigPhoto, ThumbSize.Large)?.PixelWidth ?? 0; if (px != want) Pump(100); } // ほかの確認と同時に動かすと、読み込みに時間がかかる
+        Check("タイルの大きさに見合う解像度", px == want, $"枠 {cellPx:0}px / 画像 {px}px");
         Check("高精細版の読み込み", new ThumbStore().Load(bigPhoto, ThumbSize.Large).PixelWidth == 1400);
         w.Photos.RowHeight = 200;
         Key(w, System.Windows.Input.Key.Escape);
@@ -271,6 +278,22 @@ static class Program
         Check("Iキーは情報パネルだけ", w.Info.IsVisible && !w.ExifBox.IsVisible);
         Key(w, System.Windows.Input.Key.I);
         Key(w, System.Windows.Input.Key.E);
+        // 枠の大きさが変わったら、読み直しを待たずにその場で合わせる
+        bool DrawnToFit()
+        {
+            w.UpdateLayout();
+            var image = VisualTreeHelper.GetDrawing(w.View)?.Children.OfType<ImageDrawing>().FirstOrDefault();
+            if (image == null) return false;
+            Rect a = image.Rect, b = w.View.VisibleRect;
+            return Math.Abs(a.X - b.X) < 1.5 && Math.Abs(a.Y - b.Y) < 1.5 && Math.Abs(a.Width - b.Width) < 1.5 && Math.Abs(a.Height - b.Height) < 1.5;
+        }
+        Until(() => w.View.ScreenReady); Pump(300);
+        bool still = DrawnToFit();
+        w.ToggleInfo(); bool opened = DrawnToFit(); Pump(500);
+        w.ToggleInfo(); bool closed = DrawnToFit(); Pump(500);
+        w.Width -= 200; bool narrowed = DrawnToFit(); Pump(500);
+        w.Width += 200; DrawnToFit(); Pump(500);
+        Check("情報パネルや窓の大きさを変えても、写真が跳ねない", still && opened && closed && narrowed, $"そのまま {still} / 開く {opened} / 閉じる {closed} / 窓 {narrowed}");
         w.View.ZoomTo(1);
         Check("拡大すると原寸を読む", Until(() => w.View.FullReady) && w.View.Shown!.PixelWidth == 6000, w.View.Shown!.PixelWidth);
         w.ToggleInfo();
@@ -469,9 +492,241 @@ static class Program
         MoveMouse(w, 700, 300); MoveMouse(w, 2, 300); Pump(300); MoveMouse(w, 250, 24); Pin(); w.UpdateLayout();
         Check("全画面でも固定できる", !w.SideShown && w.Side.IsVisible && Grid.GetColumn(w.Side) == 0);
         Key(w, System.Windows.Input.Key.Escape); Pump(200);
+        Check("F11の全画面は、一覧のEscで終わる", !w.FullOn);
         Check("全画面で固定しても、通常の設定は変わらない", !w.Side.IsVisible);
         w.Close();
         Check("設定を保存", !Settings.Load().Sidebar);
+    }
+
+    /// <summary>全画面の1枚表示は写真だけ。必要なものは端から出す。外した写真は勝手に切り替えない。</summary>
+    static void ViewFull(string root)
+    {
+        Console.WriteLine("-- 全画面の1枚表示");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => !w.Busy, 60000);
+        w.ToggleTile(); w.UpdateLayout();
+        bool Arrow(Button b) => b.IsVisible && b.IsHitTestVisible;
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == p);
+        FolderRow All() => (FolderRow)w.FolderList.Items[0]!;
+        void Press(Button b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+        w.TestPointer = new(600, 400);
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); MoveMouse(w, 620, 420); Pump(300);
+        Check("窓でも、動かしただけでは何も出ない", !w.ViewBar.IsVisible && !Arrow(w.PrevBtn) && !Arrow(w.NextBtn));
+        MoveMouse(w, 620, 6); Pump(400);
+        Check("窓でも上端でバーが出る", w.ViewBar.IsVisible && w.ViewShift.Y == 0 && w.View.ActualHeight == w.Viewer.ActualHeight);
+        MoveMouse(w, 620, 420); Pump(900);
+        Check("窓でも離れると隠れる", !w.ViewBar.IsVisible);
+        MoveMouse(w, w.View.ActualWidth - 40, 420); Pump(200);
+        Check("窓でも右へ寄せると右の矢印だけ", Arrow(w.NextBtn) && !Arrow(w.PrevBtn));
+        MoveMouse(w, 2, 420); Pump(400);
+        Check("窓でも左端でフォルダ一覧が出る", w.SideShown && !Arrow(w.PrevBtn));
+        MoveMouse(w, 620, 420); Pump(900);
+        Check("窓でも離れるとフォルダ一覧が隠れる", !w.SideShown && !w.Side.IsVisible);
+
+        w.ToggleFull(); Pump(400);
+        double wide = w.View.ActualWidth, high = w.View.ActualHeight;
+        Check("全画面にすると写真だけ", !w.ViewBar.IsVisible && !Arrow(w.PrevBtn) && !Arrow(w.NextBtn) && !w.SideShown);
+        MoveMouse(w, wide / 2, high / 2); MoveMouse(w, wide / 2 + 60, high / 2 + 60); Pump(300);
+        Check("動かしただけでは何も出ない", !w.ViewBar.IsVisible && !Arrow(w.PrevBtn) && !Arrow(w.NextBtn));
+        Shot(w, "70-immersed");
+        MoveMouse(w, wide / 2, 0); Pump(400);
+        Check("上端でバーが出る", w.ViewBar.IsVisible && w.ViewShift.Y == 0);
+        Shot(w, "71-top");
+        double Right(FrameworkElement b) => b.TranslatePoint(new(b.ActualWidth, 0), w).X;
+        double[] ViewAt() => [Right(w.ExifBtn), Right(w.InfoBtn), Right(w.ZoomSlider), Right(w.ViewLookBtn), Right(w.ViewFullBtn)];
+        double[] viewAt = ViewAt();
+        bool Same(double[] a, double[] b) => a.Zip(b).All(x => Math.Abs(x.First - x.Second) < 1);
+        double full = Right(w.ViewFullBtn), win = Right(w.ViewWinBtns), tall = w.ViewBar.ActualHeight;
+        w.ToggleInfo(); Pump(300); w.UpdateLayout();
+        Check("情報パネルを開いても、バーのボタンは動かない", Right(w.ViewFullBtn) == full && Right(w.ViewWinBtns) == win && Math.Abs(Right(w.NextBtn) - (w.View.ActualWidth - 12)) < 1);
+        Shot(w, "75-top-info");
+        w.ToggleInfo(); Pump(300);
+        MoveMouse(w, wide / 2, 30);
+        Until(() => w.View.ScreenReady);
+        bool atFit = w.View.IsFit && w.ZoomSlider.Value == w.ZoomSlider.Minimum;
+        w.ZoomSlider.Value = 0; Until(() => w.View.FullReady); Pump(500);
+        bool actual = !w.View.IsFit && Math.Abs(w.View.ZoomPercent - 100) < .1 && (string)w.ZoomBtn.Content == "100%";
+        w.View.ZoomTo(2); Pump(500);
+        bool follows = Math.Abs(w.ZoomSlider.Value - Math.Log(2)) < .001;
+        w.ZoomSlider.Value = w.ZoomSlider.Minimum; Pump(600);
+        Check("スライダーで拡大でき、ホイールの拡大とも連動する", atFit && actual && follows && w.View.IsFit, $"{atFit} {actual} {follows} {w.View.IsFit}");
+        Press(w.ViewLookBtn); Pump(300); MoveMouse(w, wide / 2, high / 2); Pump(900);
+        Check("パレットは一覧と同じ中身。開いている間はバーが残る", w.Look.IsOpen && w.GapSlider.IsVisible && w.DarkOpt.IsVisible && w.ViewBar.IsVisible && w.Look.PlacementTarget == w.ViewLookBtn);
+        var panel = (FrameworkElement)w.Look.Child;
+        var bmp = new RenderTargetBitmap((int)panel.ActualWidth, (int)panel.ActualHeight, 96, 96, PixelFormats.Pbgra32); bmp.Render(panel);
+        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp)); using (var fs = File.Create(Path.Combine(_work, "79-view-panel.png"))) png.Save(fs);
+        double gap = w.GapSlider.Value;
+        w.GapSlider.Value = 20; Pump(100);
+        Check("1枚表示から線の太さを変えても、写真はそのまま", w.ViewerOpen && w.GapLabel.Text == "20 px" && w.View.IsFit && w.View.Shown != null && w.View.ActualWidth == wide);
+        w.GapSlider.Value = gap;
+        w.Look.IsOpen = false;
+        MoveMouse(w, wide / 2, 0); Pump(300);
+        MoveMouse(w, wide / 2, 40); Pump(900);
+        Check("バーの上にいる間は残る", w.ViewBar.IsVisible);
+        MoveMouse(w, wide / 2, high / 2); Pump(900);
+        Check("離れると隠れる", !w.ViewBar.IsVisible);
+        MoveMouse(w, wide - 60, high / 2); Pump(300);
+        Check("右へ寄せると右の矢印だけ", Arrow(w.NextBtn) && !Arrow(w.PrevBtn));
+        MoveMouse(w, 80, high / 2); Pump(300);
+        Check("左へ寄せると左の矢印だけ", Arrow(w.PrevBtn) && !Arrow(w.NextBtn) && !w.SideShown);
+        Shot(w, "72-arrow");
+        MoveMouse(w, 2, high / 2); Pump(500);
+        Check("左端でフォルダ一覧が重なって出る", w.SideShown && w.SideShift.X == 0 && w.View.ActualWidth == wide && !Arrow(w.PrevBtn) && !w.PinBtn.IsVisible && w.Side.TranslatePoint(new(0, 0), w).X == 0);
+        Check("フォルダ一覧が写真より手前にある", w.InputHitTest(new Point(140, high / 2)) is Visual hit && w.Side.IsAncestorOf(hit));
+        Shot(w, "73-side");
+
+        // 見ている写真を外す
+        string name = w.ViewName.Text;
+        var photo = w.Photos.Items[5]; int total = w.Photos.Items.Count;
+        string next = w.Photos.Items.Skip(6).First(p => !Library.IsUnder(p.Path, photo.Dir)).Name, prev = w.Photos.Items.Take(5).LastOrDefault(p => !Library.IsUnder(p.Path, photo.Dir))?.Name ?? "";
+        w.SetFolderVisible(new FolderRow { Name = "x", Path = photo.Dir }, false); Pump(300);
+        Check("外しても、そのまま黒い画面で知らせる", w.ViewerOpen && w.View.Shown == null && w.ViewError.Text == "写真がありません" && w.ViewName.Text == name && !w.ExifBox.IsVisible && w.SideShown, w.ViewError.Text);
+        Shot(w, "74-gone");
+        w.SetFolderVisible(new FolderRow { Name = "x", Path = photo.Dir }, true);
+        Check("戻すと、同じ写真がまた出る", Until(() => w.View.ScreenReady) && w.ViewName.Text == name && w.ViewError.Text == "" && w.Photos.Items.Count == w.LibraryCount, $"{name} → {w.ViewName.Text} [{w.ViewError.Text}] {w.Photos.Items.Count}枚 (全 {w.LibraryCount}、はじめ {total})");
+        w.SetFolderVisible(new FolderRow { Name = "x", Path = photo.Dir }, false);
+        Key(w, System.Windows.Input.Key.Right); Until(() => w.View.ScreenReady);
+        Check("右で、外した写真を飛ばして次へ", w.ViewName.Text == next && w.ViewError.Text == "", $"{name} → {w.ViewName.Text} / {next}");
+        w.SetFolderVisible(new FolderRow { Name = "x", Path = photo.Dir }, true);
+        w.OpenViewer(5);
+        w.SetFolderVisible(new FolderRow { Name = "x", Path = photo.Dir }, false);
+        Key(w, System.Windows.Input.Key.Left); Pump(200);
+        Check("左で、外した写真を飛ばして前へ", prev == "" ? w.ViewName.Text == name : w.ViewName.Text == prev, $"{name} → {w.ViewName.Text} / {prev}");
+        w.SetFolderVisible(All(), true); w.OpenViewer(5); Until(() => w.View.ScreenReady); string again = w.ViewName.Text;
+        w.SetFolderVisible(All(), false); Pump(100);
+        Key(w, System.Windows.Input.Key.Right); Key(w, System.Windows.Input.Key.Left); Key(w, System.Windows.Input.Key.Home); Key(w, System.Windows.Input.Key.End);
+        w.View.ToggleActual(); w.ToggleExif(); w.ToggleExif(); w.ToggleInfo(); w.ToggleInfo(); Pump(100);
+        Check("全部外しても、開いたまま止まらない", w.ViewerOpen && w.View.Shown == null && w.Photos.Items.Count == 0 && !w.PrevBtn.IsVisible && !w.NextBtn.IsVisible);
+        w.SetFolderVisible(All(), true); Pump(300);
+        Check("全部戻すと写真も戻る", Until(() => w.View.ScreenReady) && w.ViewName.Text == again && w.Photos.Items.Count == w.LibraryCount, $"{again} → {w.ViewName.Text} / {w.Photos.Items.Count}枚 (全 {w.LibraryCount}、はじめ {total})");
+        MoveMouse(w, wide / 2, high / 2); Pump(900);
+        Check("離れるとフォルダ一覧も隠れる", !w.SideShown && !w.Side.IsVisible);
+
+        // 一覧へ戻る
+        MoveMouse(w, 2, high / 2); Pump(500);
+        w.FolderList.SelectedItem = Row(root); Pump(200);
+        Check("フォルダを選ぶと、その一覧へ戻る", !w.ViewerOpen && w.TitleText.Text == Path.GetFileName(root) && w.Side.Parent == w.Browser && w.PinBtn.Visibility == Visibility.Visible);
+        w.FolderList.SelectedIndex = 0;
+
+        // 一覧で固定したまま写真を開く
+        if (!w.FullOn) { w.ToggleFull(); Pump(400); }
+        MoveMouse(w, 700, 0); Pump(400); w.UpdateLayout();
+        Check("一覧と1枚表示で、バーの高さとボタンの位置が同じ", w.BarShown && Math.Abs(Right(w.FullBtn) - full) < 1 && Math.Abs(Right(w.WinBtns) - win) < 1 && Math.Abs(w.TopBar.ActualHeight - tall) < 1, $"{Right(w.FullBtn):0}/{full:0} {Right(w.WinBtns):0}/{win:0} {w.TopBar.ActualHeight}/{tall}");
+        Shot(w, "76-list-bar");
+        double[] listAt = [Right(w.GridExifBtn), Right(w.GridInfoBtn), Right(w.SizeSlider), Right(w.LookBtn), Right(w.FullBtn)];
+        MoveMouse(w, 700, 300); Pump(900); MoveMouse(w, 2, 300); Pump(300); Press(w.PinBtn); w.UpdateLayout();
+        double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
+        MoveMouse(w, wide / 2, high / 2);
+        w.OpenViewer(3); Pump(300);
+        Check("全画面の一覧で固定していても、写真だけ", !w.SideShown && !w.ViewBar.IsVisible && w.View.ActualWidth == wide);
+        MoveMouse(w, 2, high / 2); Pump(500); w.UpdateLayout();
+        Check("裏の一覧の並びは動かない", w.SideShown && w.Photos.ActualWidth == grid, $"{grid} / {w.Photos.ActualWidth}");
+        Key(w, System.Windows.Input.Key.Escape); Pump(300); w.UpdateLayout();
+        Check("戻ると固定で出る", !w.ViewerOpen && w.Side.IsVisible && Grid.GetColumn(w.Side) == 0 && w.Photos.ActualWidth == grid && w.Photos.Offset == offset, $"{offset} / {w.Photos.Offset}");
+        w.OpenViewer(3); Pump(100); w.RestoreWindow(); Pump(400); MoveMouse(w, 500, 300); Pump(200);
+        Check("窓に戻しても、写真だけのまま", w.ViewerOpen && !w.FullOn && !w.ViewBar.IsVisible);
+        MoveMouse(w, 500, 6); Pump(400); w.UpdateLayout();
+        Shot(w, "77-window-bar");
+        var inWindow = ViewAt(); w.CloseViewer(); MoveMouse(w, 600, 0); Pump(400); w.UpdateLayout();
+        double[] ListAt() => [Right(w.GridExifBtn), Right(w.GridInfoBtn), Right(w.SizeSlider), Right(w.LookBtn), Right(w.FullBtn)];
+        Check("Exif・スライダー・パレット・全画面の位置が、一覧と同じ", Same(viewAt, listAt) && Same(inWindow, ListAt()), $"全画面 {string.Join(",", viewAt.Select(x => $"{x:0}"))} / {string.Join(",", listAt.Select(x => $"{x:0}"))}  窓 {string.Join(",", inWindow.Select(x => $"{x:0}"))} / {string.Join(",", ListAt().Select(x => $"{x:0}"))}");
+        MoveMouse(w, 600, 400); w.OpenViewer(5); Pump(300);
+        w.Width = 760; Pump(400); MoveMouse(w, 400, 6); Pump(400); w.UpdateLayout();
+        Check("狭い窓でもボタンが切れない", Right(w.ViewFullBtn) <= w.ViewBar.ActualWidth && w.ZoomBtn.TranslatePoint(new(0, 0), w).X > 48);
+        Shot(w, "78-narrow-bar");
+        w.CloseViewer(); w.Close();
+    }
+
+    /// <summary>一覧と1枚表示で、同じ操作が同じ結果になる。</summary>
+    static void Same(string root)
+    {
+        Console.WriteLine("-- 一覧と1枚表示の揃い");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => !w.Busy, 60000);
+        w.TestPointer = new(700, 400);
+        void Esc() { Key(w, System.Windows.Input.Key.Escape); Pump(250); w.UpdateLayout(); }
+        string Info(StackPanel p) => p.Children.OfType<TextBlock>().ElementAtOrDefault(1)?.Text ?? "";
+        bool Hint() => w.ListInfoPanel.Children.Count == 1;
+        void Press(Button b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+        // 情報パネル
+        double wide = w.Photos.ActualWidth;
+        Key(w, System.Windows.Input.Key.I); Pump(400); w.UpdateLayout();
+        Check("一覧でもIで情報パネルが出る", w.ListInfo.IsVisible && Math.Abs(w.Photos.ActualWidth - (wide - 290)) < 1 && Hint(), $"{wide} → {w.Photos.ActualWidth} {w.ListInfoPanel.Children.Count}");
+        w.Photos.Hover(2); Pump(30); w.Photos.Hover(3); Pump(30);
+        Check("通り過ぎただけでは変わらない", Hint());
+        Until(() => !Hint(), 3000);
+        Check("止まると、乗せた写真の情報が出る", Info(w.ListInfoPanel) == w.Photos.Items[3].Name && w.ListInfoPanel.Children.Count >= 8, Info(w.ListInfoPanel));
+        Shot(w, "90-list-info");
+        w.Photos.Hover(-1); Pump(400);
+        Check("離れて、青い枠もなければ空になる", Hint());
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); Pump(200); w.UpdateLayout();
+        Check("1枚表示にしても、出たまま", w.Info.IsVisible && Info(w.InfoPanel) == w.Photos.Items[5].Name);
+        double left = w.Info.TranslatePoint(new(0, 0), w).X, line = w.InfoPanel.TranslatePoint(new(0, 0), w).Y;
+        Key(w, System.Windows.Input.Key.Right); Esc(); Pump(300);
+        Check("1枚表示の案内は、一覧に残らない", w.ToastBox.Opacity < .05);
+        Check("一覧に戻っても出たままで、見ていた写真の情報", !w.ViewerOpen && w.ListInfo.IsVisible && Info(w.ListInfoPanel) == w.Photos.Items[6].Name, Info(w.ListInfoPanel));
+        Check("パネルの位置も同じ", w.ListInfo.TranslatePoint(new(0, 0), w).X == left && Math.Abs(w.ListInfoPanel.TranslatePoint(new(0, 0), w).Y - line) < 1, $"{line} {w.ListInfoPanel.TranslatePoint(new(0, 0), w).Y}");
+        w.Photos.Hover(1); Pump(400);
+        Check("枠があっても、乗せた写真を優先する", Info(w.ListInfoPanel) == w.Photos.Items[1].Name);
+        w.Photos.Hover(-1); Pump(400);
+        Check("離れると、枠の写真に戻る", Info(w.ListInfoPanel) == w.Photos.Items[6].Name);
+        Key(w, System.Windows.Input.Key.Right); Pump(400);
+        Check("矢印キーで選んだ写真に変わる", Info(w.ListInfoPanel) == w.Photos.Items[7].Name);
+        w.Width = 800; Pump(400); w.UpdateLayout();
+        Check("狭い窓では、一覧のパネルを隠す", !w.ListInfo.IsVisible);
+        Shot(w, "91-list-narrow");
+        w.Width = 1360; Pump(500); w.UpdateLayout();
+        Check("広げると、また出る", w.ListInfo.IsVisible && Info(w.ListInfoPanel) == w.Photos.Items[7].Name);
+
+        // Esc: 検索 → 枠 → 何もしない
+        w.Photos.Current = w.Photos.IndexOf(w.Photos.Items.First(p => p.Name == "DSC_0003.jpg").Path);
+        w.Search.Text = "DSC_0003"; Pump(400);
+        int hit = w.Photos.Items.Count; Esc();
+        bool first = hit < 20 && w.Search.Text == "" && w.Photos.Items.Count > 50 && w.Photos.Current >= 0; Esc();
+        bool second = w.Photos.Current == -1; Pump(200);
+        Check("Escで検索、次に枠を外す", first && second && Hint(), $"{hit} {first} {second}");
+        double size = w.ActualWidth; Esc();
+        Check("外すものがなければ、何もしない", !w.FullOn && w.ActualWidth == size);
+        w.Maximize(); Pump(400); Esc(); Esc();
+        Check("広げた窓は、Escでは縮まない", w.FullOn && !w.CoverOn);
+        w.RestoreWindow(); Pump(300);
+        Key(w, System.Windows.Input.Key.F); Pump(400);
+        Check("一覧でもFで全画面", w.CoverOn);
+        Key(w, System.Windows.Input.Key.Right); Pump(200);
+        bool ring = w.Photos.Ringed >= 0; Esc();
+        bool stays = w.CoverOn && w.Photos.Ringed < 0; Esc();
+        Check("全画面では、枠を外してから、全画面を終える", ring && stays && !w.FullOn, $"{ring} {stays} {w.FullOn}");
+
+        // 固定
+        MoveMouse(w, 600, 6); Pump(300); Press(w.BarPinBtn); MoveMouse(w, 600, 400); Pump(700); w.UpdateLayout();
+        double at = w.BarPinBtn.TranslatePoint(new(0, 0), w).X, y = w.ListInfoPanel.TranslatePoint(new(0, 0), w).Y;
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); Pump(900); w.UpdateLayout();
+        Check("固定したバーは、1枚表示でも出たまま", w.ViewBar.IsVisible && w.ViewBar.ActualHeight == w.TopBar.ActualHeight && Math.Abs(w.ViewPinBtn.TranslatePoint(new(0, 0), w).X - at) < 1, $"{w.ViewBar.ActualHeight}/{w.TopBar.ActualHeight}");
+        Check("写真は、固定したバーの下に収まる", w.View.TranslatePoint(new(0, 0), w.Viewer).Y == w.ViewBar.ActualHeight && w.View.IsFit && w.View.VisibleRect.Top >= -1);
+        Check("固定中も、情報の位置が同じ", Math.Abs(w.InfoPanel.TranslatePoint(new(0, 0), w).Y - y) < 1, $"{y} {w.InfoPanel.TranslatePoint(new(0, 0), w).Y}");
+        Shot(w, "92-view-pinned");
+        w.ToggleFull(); Pump(400); w.UpdateLayout();
+        Check("全画面では、固定していても写真だけ", !w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
+        w.ToggleFull(); Pump(400);
+        MoveMouse(w, 600, 20); Press(w.ViewPinBtn); w.UpdateLayout();
+        Check("1枚表示でも固定を外せて、離れるまで見せる", w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
+        MoveMouse(w, 600, 400); Pump(900);
+        Check("その後は隠れる", !w.ViewBar.IsVisible);
+        w.CloseViewer(); w.UpdateLayout();
+        Check("一覧でも外れている", !w.TopBar.IsVisible);
+
+        // 右クリック
+        string[] Menu(ContextMenu m) => m.Items.OfType<MenuItem>().Select(i => (string)i.Header).ToArray();
+        Check("右クリックの項目が同じ", Menu(w.Photos.ContextMenu).SequenceEqual(Menu(w.View.ContextMenu)), string.Join(" / ", Menu(w.View.ContextMenu)));
+        w.Close();
+        Check("設定を保存", Settings.Load() is { ShowInfo: true, TopBarPinned: false });
+        w = Open(); Until(() => !w.Busy, 60000); w.UpdateLayout();
+        Check("次に開いたときも、一覧にパネルが出ている", w.ListInfo.IsVisible);
+        w.Close();
     }
 
     /// <summary>全画面の上端メニューと、一覧に重ねるExif。</summary>
@@ -516,7 +771,7 @@ static class Program
         double Top() => w.Photos.TranslatePoint(new(0, 0), (UIElement)w.Content).Y;
         w.UpdateLayout();
         Check("通常の窓でもメニューは隠れていて、写真が上端から並ぶ", !w.TopBar.IsVisible && Top() < 1);
-        MoveMouse(w, 600, 300); MoveMouse(w, 600, 6); Pump(300);
+        MoveMouse(w, 600, 300); MoveMouse(w, 600, 6); Pump(300); Until(() => w.BarShift.Y == 0, 3000);
         Check("通常: 上端に寄せると出る", w.BarShown && Top() < 1 && w.BarShift.Y == 0);
         Shot(w, "35-bar");
         MoveMouse(w, 600, 300); Pump(900);
@@ -738,6 +993,110 @@ static class Program
     }
 
     /// <summary>壊れた設定、つながっていないフォルダ、読めない写真など、ほかの人の環境で起きそうなこと。</summary>
+    /// <summary>読めない・外れている・書き出し中・書き出し直しなど、写真の側の都合で起きること。</summary>
+    static void Unread(string photos)
+    {
+        Console.WriteLine("-- 読めない写真、変わる写真");
+        string top = Path.Combine(_work, "unread"), root = Path.Combine(top, "photos"), sub = Path.Combine(root, "locked"), off = root + "_off";
+        void Acl(string args) { using var p = Process.Start(new ProcessStartInfo("icacls", $"\"{sub}\" {args}") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!; p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+        string me = Environment.UserName;
+        if (Directory.Exists(top)) { if (Directory.Exists(sub)) Acl($"/remove:d \"{me}\""); Directory.Delete(top, true); } // この確認で作ったものだけが入っている
+        Directory.CreateDirectory(sub);
+        var src = Directory.GetFiles(Path.Combine(photos, "2024"), "*.jpg", SearchOption.AllDirectories);
+        string a = Path.Combine(root, "a.jpg"), b = Path.Combine(root, "b.jpg");
+        File.Copy(src[0], a); File.Copy(src[1], b);
+        for (int i = 0; i < 3; i++) File.Copy(src[2 + i], Path.Combine(sub, $"l{i}.jpg"));
+        int Thumbs() => Directory.GetFiles(Settings.DataDir, "*.jpg", SearchOption.AllDirectories).Length;
+        var w = Open(); w.AddRoots([root]);
+        void F5() { Key(w, System.Windows.Input.Key.F5); Pump(300); Until(() => !w.Busy); Pump(300); }
+        Until(() => w.LibraryCount == 5 && !w.Busy);
+
+        // 権限
+        bool blocked; int kept, thumbs;
+        Acl($"/deny \"{me}\":(OI)(CI)(RX)");
+        try
+        {
+            try { Directory.GetFiles(sub); blocked = false; } catch (UnauthorizedAccessException) { blocked = true; }
+            F5(); (kept, thumbs) = (w.LibraryCount, Thumbs());
+        }
+        finally { Acl($"/remove:d \"{me}\""); }
+        Check("権限がなくて読めないフォルダの写真を、消えたと取り違えない", blocked && kept == 5 && thumbs == 5, $"{blocked} {kept}枚 縮小画像{thumbs}");
+        File.Delete(Path.Combine(sub, "l2.jpg")); F5();
+        Check("本当に消えた写真は、一覧からも消える", w.LibraryCount == 4 && Thumbs() == 4, $"{w.LibraryCount} {Thumbs()}");
+
+        // 大文字・小文字だけの改名
+        Directory.Move(sub, sub + "x"); Directory.Move(sub + "x", Path.Combine(root, "Locked"));
+        Check("大文字・小文字だけの改名も反映する", Until(() => w.Photos.Items.Count(p => p.Dir.EndsWith("\\Locked")) == 2, 8000));
+        Until(() => !w.Busy);
+
+        // 外れていたドライブが戻る
+        w.Close(); Pump(300);
+        Directory.Move(root, off);
+        w = Open(); Until(() => w.LibraryCount == 4 && !w.Busy); Pump(300);
+        int at = w.Photos.IndexOf(a); var ph = w.Photos.Items[at];
+        w.Photos.Exifs.Want([ph]); Pump(500);
+        bool unread = w.Photos.Exifs.Get(ph) == null;
+        w.OpenViewer(at); bool error = Until(() => w.View.Error != null, 8000);
+        Directory.Move(off, root); F5(); // 1枚表示のままF5
+        Check("つなぎ直すと、1枚表示のエラーが消えて写真が出る", error && Until(() => w.View.ScreenReady && w.View.Error == null, 5000), $"{error} {w.View.Error}");
+        w.Photos.Exifs.Want([ph]);
+        Check("つなぎ直すと、Exifも出る", unread && Until(() => w.Photos.Exifs.Get(ph) is { IsEmpty: false }, 5000), unread);
+
+        // 古い読み込みが、新しい写真の表示より後に終わる
+        var old = new Photo(a, ph.Size, ph.MtimeUtc - 10000000, false).With(ph.W, ph.H, 1, null);
+        var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var cache = (System.Collections.IDictionary)typeof(PhotoView).GetField("_cache", bf)!.GetValue(w.View)!;
+        var slow = new TaskCompletionSource<BitmapSource?>();
+        cache[(string)typeof(PhotoView).GetMethod("CacheKey", bf)!.Invoke(w.View, [old])!] = slow.Task;
+        w.View.Show(old, null, null); Pump(100);
+        w.View.Show(ph, null, null); Until(() => w.View.ScreenReady); Pump(200);
+        var fresh = w.View.Shown;
+        var stale = BitmapSource.Create(30, 20, 96, 96, PixelFormats.Bgr24, null, new byte[1800], 90); stale.Freeze();
+        slow.SetResult(stale); Pump(300);
+        Check("書き出し直した写真を、古い画像で上書きしない", fresh != null && ReferenceEquals(w.View.Shown, fresh));
+
+        // このスレッドの中だけで、Ctrlを押したことにする
+        var keys = new byte[256]; keys[0x11] = keys[0xA2] = 0x80; SetKeyboardState(keys);
+        bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        Key(w, System.Windows.Input.Key.F); SetKeyboardState(new byte[256]); Pump(200);
+        Check("1枚表示のCtrl+Fは、一覧に戻って検索欄に入る", ctrl && !w.ViewerOpen && !w.FullOn && FocusManager.GetFocusedElement(w) == w.Search, $"{ctrl} {w.ViewerOpen} {w.FullOn} {FocusManager.GetFocusedElement(w)}");
+        w.OpenViewer(0); Key(w, System.Windows.Input.Key.F); Pump(200);
+        Check("Fだけなら、これまでどおり全画面", w.ViewerOpen && w.FullOn);
+        Key(w, System.Windows.Input.Key.F); Pump(200);
+
+        w.CloseViewer();
+
+        // 書き出しが続く
+        int before = w.LibraryCount, first = 0;
+        for (int i = 0; i < 10; i++) { File.Copy(src[5 + i % 5], Path.Combine(root, $"n{i}.jpg")); Pump(1000); if (first == 0 && w.LibraryCount > before) first = i + 1; }
+        Check("書き出しが続く間も、途中まで出る", first is > 0 and <= 7, $"{first}枚目");
+        Check("書き出しが終われば、全部出る", Until(() => w.LibraryCount == before + 10 && !w.Busy, 10000), w.LibraryCount);
+
+        // 透明な部分
+        var dv = new DrawingVisual(); using (var dc = dv.RenderOpen()) dc.DrawRectangle(Brushes.Black, null, new(180, 0, 40, 300));
+        void Png(string name, bool clear)
+        {
+            var rb = new RenderTargetBitmap(400, 300, 96, 96, PixelFormats.Pbgra32);
+            if (!clear) { var bg = new DrawingVisual(); using (var dc = bg.RenderOpen()) dc.DrawRectangle(Brushes.White, null, new(0, 0, 400, 300)); rb.Render(bg); }
+            rb.Render(dv);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rb)); using var fs = File.Create(Path.Combine(top, name)); enc.Save(fs);
+        }
+        Png("clear.png", true); Png("solid.png", false);
+        var store = new ThumbStore();
+        (byte Alpha, bool Png) Thumb(string name)
+        {
+            var fi = new FileInfo(Path.Combine(top, name)); var p = new Photo(fi.FullName, fi.Length, fi.LastWriteTimeUtc.Ticks, false).With(400, 300, 1, null);
+            store.Ensure(p);
+            var t = new FormatConvertedBitmap(store.Load(p, ThumbSize.Normal), PixelFormats.Bgra32, null, 0); // 保存したものを読み直す
+            var px = new byte[4]; t.CopyPixels(new Int32Rect(20, 150, 1, 1), px, 4, 0);
+            var saved = Directory.GetFiles(Settings.DataDir, p.Key + ".jpg", SearchOption.AllDirectories).Single();
+            return (px[3], File.ReadAllBytes(saved)[0] == 0x89);
+        }
+        var (clear, solid) = (Thumb("clear.png"), Thumb("solid.png"));
+        Check("透明な部分が、一覧で黒くならない", clear == (0, true) && solid == (255, false), $"{clear} {solid}");
+        w.Close();
+    }
+
     static void Safe(string photos)
     {
         Console.WriteLine("-- 壊れにくさ");
@@ -880,6 +1239,12 @@ static class Program
         Check("変わったことだけを読みやすく出す", Updater.Summary("## 変更\r\n\r\n- **回転**に対応 ([#9](https://x.y/9))\r\n* `E` を修正\r\n\r\n---\r\n1. 入れ方") == "変更\n・回転に対応 (#9)\n・E を修正", Updater.Summary("- a\n---\nb"));
         Check("ハッシュ値の照合", Updater.Matches([1, 2, 3], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81") && !Updater.Matches([1, 2, 4], "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
 
+        var steps = new List<int>();
+        var body = new byte[300_000]; Random.Shared.NextBytes(body);
+        var read = Updater.ReadAll(new MemoryStream(body), body.Length, steps.Add).GetAwaiter().GetResult();
+        Check("進み具合を伝えながら、全部を受け取る", read.SequenceEqual(body) && steps.Count > 2 && steps[^1] == 100 && steps.SequenceEqual(steps.Order()), string.Join(" ", steps));
+        Check("新しくなったときだけ知らせる", Updater.Raised(null, now) && Updater.Raised("1.10.0", now) && !Updater.Raised("1.11.0", now) && !Updater.Raised("1.12.0", now));
+
         var dir = Path.Combine(_work, "update");
         Directory.CreateDirectory(dir);
         var exe = Path.Combine(dir, "Hitome.exe");
@@ -897,23 +1262,65 @@ static class Program
         var w = Open();
         w.AddRoots([photos]);
         Until(() => !w.Busy, 60000);
+        w.TellUpdated();
+        Check("初めて使う人には、更新のお知らせを出さない", !w.Updated.IsVisible);
+        w.Close();
+        var saved = Path.Combine(Settings.DataDir, "settings.json");
+        var old = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(saved))!.AsObject();
+        old.Remove("LastVersion"); // 1.13までの設定
+        File.WriteAllText(saved, old.ToJsonString());
+        w = Open();
+        Until(() => !w.Busy, 60000);
+        w.TellUpdated(); w.UpdateLayout();
+        Check("前の版から上げたら、お知らせを出す", w.Updated.IsVisible && w.LibraryCount > 0 && w.UpdatedText.Text.EndsWith("に更新しました") && w.ChangeList.Children.Count > 0, $"{w.UpdatedText.Text} / {w.ChangeList.Children.Count}行");
+        Shot(w, "59-updated");
+        w.ShowBar(false, false); MoveMouse(w, 600, 0); Pump(200);
+        Check("お知らせの裏では、バーを出さない", !w.BarShown);
+        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "59-updated-small"); Check("小さい窓でも、更新内容を最後まで送れてOKが見える", w.ChangeScroll.ScrollableHeight > 0 && w.ChangeScroll.ActualHeight > 80 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip((FrameworkElement)w.Updated.Children[0]) == null, $"{w.ChangeScroll.ActualHeight:0} / 残り {w.ChangeScroll.ScrollableHeight:0}");
+        w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, System.Windows.Input.Key.Escape) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+        Check("Escでも閉じる", !w.Updated.IsVisible);
+        w.Close();
+        w = Open();
+        Until(() => !w.Busy, 60000);
+        w.TellUpdated();
+        Check("次に開いたときは出さない", !w.Updated.IsVisible);
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "61-panel-check");
+        w.UpdateOpt.IsChecked = false; Pump(100); PanelShot(w, "61-panel-off"); w.UpdateOpt.IsChecked = true;
+        Check("パレットに確認のボタンがある", (string)w.CheckBtn.Content == "今すぐ確認", w.CheckBtn.Content);
+        w.Look.IsOpen = false; Pump(300);
         w.ShowBar(true, false);
-        Check("ふだんはボタンを出さない", !w.UpdateBtn.IsVisible);
+        Check("ふだんは点を付けない", !w.LookDot.IsVisible);
         MoveMouse(w, 600, 0); Pump(300); // バーを出したままにする
         w.OfferUpdate(new(new(99, 1, 0), at, "ab", "・写真の回転に対応"));
         Shot(w, "60-update");
-        Check("更新ボタンが出る", w.UpdateBtn.IsVisible && (string)w.UpdateBtn.Content == "99.1に更新" && ((string)w.UpdateBtn.ToolTip).StartsWith("・写真の回転に対応\n"), w.UpdateBtn.Content);
+        Check("パレットに点が付く", w.LookDot.IsVisible && ((string)w.LookBtn.ToolTip).StartsWith("99.1") && ((string)w.CheckBtn.ToolTip).StartsWith("・写真の回転に対応\n"), w.LookBtn.ToolTip);
         w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(400);
+        PanelShot(w, "61-panel");
+        Check("パレットのボタンも更新になる", (string)w.CheckBtn.Content == "99.1に更新", w.CheckBtn.Content);
+        w.Look.IsOpen = false;
+        w.Width = 640; w.UpdateLayout(); Pump(300);
+        Shot(w, "62-update-narrow");
+        Check("狭い窓でも、点と検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.LookBtn.TranslatePoint(new(w.LookBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
+        w.Width = 1360; w.UpdateLayout();
+        w.ShowProgress("ダウンロード中 40%");
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "63-panel-progress");
+        Check("更新中は、パレットに進み具合が出る", (string)w.CheckBtn.Content == "ダウンロード中 40%" && !w.CheckBtn.IsEnabled);
+        w.Look.IsOpen = false;
+        w.OpenViewer(0); Pump(300); w.ShowBar(true, false);
+        Shot(w, "64-view-dot");
+        Check("1枚表示のパレットにも点が付く", w.ViewLookDot.IsVisible);
+        w.Close();
+    }
+    static void PanelShot(MainWindow w, string name)
+    {
         var c = (FrameworkElement)w.Look.Child;
         var r = new RenderTargetBitmap((int)(c.ActualWidth * 2), (int)(c.ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
         r.Render(c);
         var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r));
-        using (var fs = File.Create(Path.Combine(_work, "61-panel.png"))) e.Save(fs);
-        w.Look.IsOpen = false;
-        w.Width = 640; w.UpdateLayout(); Pump(300);
-        Shot(w, "62-update-narrow");
-        Check("狭い窓でも、更新ボタンと検索欄が収まる", w.BarShown && w.SearchBox.ActualWidth > 60 && System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox) == null && w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X >= 40 && w.UpdateBtn.TranslatePoint(new(w.UpdateBtn.ActualWidth, 0), w.TopBar).X <= w.TopBar.ActualWidth, $"検索欄 {w.SearchBox.ActualWidth:0} / 位置 {w.SearchBox.TranslatePoint(new(0, 0), w.TopBar).X:0} / バー {w.TopBar.ActualWidth:0} / 欠け {System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(w.SearchBox)?.Bounds}");
-        w.Close();
+        using var fs = File.Create(Path.Combine(_work, name + ".png"));
+        e.Save(fs);
     }
 
     /// <summary>READMEに載せる画像。</summary>
@@ -950,7 +1357,7 @@ static class Program
         Shot(w, "readme-list");
         w.Width = 1280; w.Height = 720 + chrome; w.UpdateLayout();
         w.OpenViewer(Math.Max(0, w.Photos.Items.ToList().FindIndex(p => p.Name == pick)));
-        Until(() => w.View.ScreenReady); Pump(500);
+        Until(() => w.View.ScreenReady); Pump(500); w.ShowBar(true, false);
         Shot(w, "readme-photo");
         w.Close();
         Directory.CreateDirectory(to);
