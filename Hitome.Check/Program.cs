@@ -236,8 +236,15 @@ static class Program
         w.ToggleTile();
 
         // 一覧のキー操作
+        Pump(300);
         Key(w, System.Windows.Input.Key.Right); Key(w, System.Windows.Input.Key.Right); Key(w, System.Windows.Input.Key.Down);
         Check("矢印キーで選択", w.Photos.Current > 1, w.Photos.Current);
+        int picked = w.Photos.Current;
+        for (int i = 0; i < 12; i++) Key(w, System.Windows.Input.Key.Down);
+        double landed = w.Photos.Offset;
+        Pump(300);
+        Check("一覧の矢印キーも流れずに移る", landed > 0 && Math.Abs(w.Photos.Offset - landed) < 0.01, $"{landed} → {w.Photos.Offset} / 最大 {w.Photos.MaxOffset}");
+        w.Photos.Current = picked; w.Photos.EnsureVisible(picked, false);
         Key(w, System.Windows.Input.Key.Enter);
         Check("Enterで開く", w.ViewerOpen);
         int at = w.Photos.Current;
@@ -323,30 +330,36 @@ static class Program
         while (w.Photos.HitTest(mid) < 0) mid.Y += 5;
         int seen = w.Photos.HitTest(mid);
         var steps = new List<string>();
-        for (int i = 0; i < 12 && w.Photos.SizeText != "1枚ずつ"; i++) { w.StepSize(1, mid); steps.Add(w.Photos.SizeText); }
-        Check("最大で横1枚", w.Photos.SizeText == "1枚ずつ" && w.Photos.HitTest(mid) == seen, string.Join(" → ", steps));
+        int under = -1;
+        for (int i = 0; i < 20 && !w.ViewerOpen; i++) { under = w.Photos.HitTest(mid); w.StepSize(1, mid); steps.Add(w.ViewerOpen ? "1枚表示" : w.Photos.SizeText); }
+        Check("最大からさらに上げると、指している写真の1枚表示になる", w.ViewerOpen && under >= 0 && w.Photos.Current == under && steps[^2] == "横に2枚", string.Join(" → ", steps));
+        Until(() => w.View.ScreenReady); Pump(200);
+        Check("クリックで開いたときと同じ全体表示", w.View.IsFit);
+        Shot(w, "22-light-one");
+        Key(w, System.Windows.Input.Key.Right);
+        Check("矢印キーで次の写真", w.Photos.Current == under + 1);
+        Key(w, System.Windows.Input.Key.Left);
+        w.CloseViewer();
+        Check("閉じると横に2枚の一覧", w.Photos.SizeText == "横に2枚" && w.Photos.HitTest(mid) == under);
         Check("つまみも右端", w.SizeSlider.Maximum - w.SizeSlider.Value < 1e-6);
         Pump(1500);
         var p = w.Photos.Items[seen];
-        double cover = w.Photos.ActualWidth * VisualTreeHelper.GetDpi(w).DpiScaleX;
-        int got = Enum.GetValues<ThumbSize>().Max(z => w.Photos.Loader!.Get(p, z)?.PixelWidth ?? 0);
-        Check("1枚ずつの解像度", got >= Math.Min(p.W, cover) * 0.98, $"枠の幅 {cover:0}px / 画像 {got}px / 元 {p.W}px");
-        Shot(w, "22-light-one");
-        double at0 = w.Photos.Offset;
-        Key(w, System.Windows.Input.Key.PageDown); Pump(700);
-        Check("PageDownで次の1枚", w.Photos.HitTest(mid) == seen + 1);
-        Key(w, System.Windows.Input.Key.PageUp); Pump(700);
-        Check("PageUpで前の1枚", Math.Abs(w.Photos.Offset - at0) < 1);
-        foreach (var _ in steps) w.StepSize(-1, mid);
+        double cover = w.Photos.ActualWidth / 2 * VisualTreeHelper.GetDpi(w).DpiScaleX;
+        var got = Enum.GetValues<ThumbSize>().Select(z => w.Photos.Loader!.Get(p, z)).Where(b => b != null).Max(b => Math.Min(b!.PixelWidth, b.PixelHeight));
+        Check("横2枚の解像度", got >= Math.Min(Math.Min(p.W, p.H), cover) * 0.98, $"枠 {cover:0}px / 画像の短辺 {got}px / 元 {p.W}x{p.H}");
+        for (int i = 0; i < steps.Count - 1; i++) w.StepSize(-1, mid);
         Check("元の大きさで同じ写真のまま", w.Photos.HitTest(mid) == seen, $"{from:0} → {w.Photos.Offset:0} ({w.Photos.SizeText})");
 
         w.ToggleTile();
         w.SizeSlider.Value = w.SizeSlider.Maximum;
-        w.Photos.ScrollTo(0, false);
-        Check("通常の並びでも1枚ずつ", w.Photos.SizeText == "1枚ずつ");
+        w.Photos.ScrollTo(0, false); w.UpdateLayout();
         Shot(w, "23-light-one-row");
+        Point first = new(w.Photos.ActualWidth * 0.3, w.Photos.ActualHeight * 0.4);
+        w.StepSize(1, first);
+        Check("通常の並びでも1枚表示になる", w.ViewerOpen);
+        w.CloseViewer();
         w.Width = 1000; w.UpdateLayout(); Pump(100);
-        Check("窓の幅を変えても1枚ずつ", w.Photos.SizeText == "1枚ずつ");
+        Check("窓を狭めても上限に収まる", w.SizeSlider.Value <= w.SizeSlider.Maximum && !w.ViewerOpen);
         w.Width = 1360;
         w.SizeSlider.Value = Math.Log(200);
         w.OpenViewer(w.Photos.Items.ToList().FindIndex(x => x.Name == "DSC_0003.jpg"));
@@ -544,7 +557,10 @@ static class Program
         (double, double, double, double, WindowState) Now() => (w.ActualWidth, w.ActualHeight, w.Left, w.Top, w.WindowState);
         var bounds = Now();
         double off = w.Photos.Offset;
-        void Back(string how) => Check(how + "元の窓と位置に戻る", !w.FullOn && bounds == Now() && Math.Abs(off - w.Photos.Offset) < 1, $"{bounds} → {Now()} / 一覧 {off:0} → {w.Photos.Offset:0}");
+        void Back(string how) => Check(how + "元の窓と位置に戻る", !w.FullOn && Visible(w) && bounds == Now() && Math.Abs(off - w.Photos.Offset) < 1, $"{bounds} → {Now()} / 一覧 {off:0} → {w.Photos.Offset:0}");
+        bool Covers() => w.CoverOn && Math.Abs(w.ActualHeight - SystemParameters.PrimaryScreenHeight) < 0.1;
+        double px = 1 / VisualTreeHelper.GetDpi(w).DpiScaleX;
+        bool FitsWork() => !w.CoverOn && SystemParameters.WorkArea is var a && a.Height - w.ActualHeight is var gap && gap > -0.1 && gap < px + 0.1 && Math.Abs(a.Width - w.ActualWidth) < px + 0.1;
         for (int i = 0; i < 4; i++)
         {
             bool button = i % 2 == 1;
@@ -552,39 +568,62 @@ static class Program
             if (button) SendMessage(src.Handle, 0x112, 0xF030, 0); else w.ToggleFull();
             Pump(700);
             string into = string.Join(" ", sizes);
-            bool one = w.FullOn && sizes.Count == 1 && w.ActualHeight >= SystemParameters.PrimaryScreenHeight;
+            bool one = w.FullOn && sizes.Count == 1 && (button ? FitsWork() : Covers());
             sizes.Clear();
-            w.ToggleFull(); Pump(700);
+            if (button) w.RestoreWindow(); else w.ToggleFull();
+            Pump(700);
             Check(button ? "最大化ボタン: 1回で広がり、1回で戻る" : "F11: 1回で広がり、1回で戻る", one && sizes.Count == 1, $"入る {into} / 戻る {string.Join(" ", sizes)}");
         }
         Back("");
         w.WindowState = WindowState.Maximized; Pump(700); // Win+↑ や上端へのドラッグに相当
-        Check("ほかの方法で最大化しても全画面になる", w.FullOn && w.WindowState == WindowState.Normal && w.ActualHeight >= SystemParameters.PrimaryScreenHeight);
+        Check("ほかの方法で最大化しても、タイトルバーなしになる", w.FullOn && w.WindowState == WindowState.Normal && FitsWork(), $"高さ {w.ActualHeight / px:0}px / 画面 {SystemParameters.PrimaryScreenHeight / px:0}px");
+        w.ToggleFull(); Pump(400);
+        Check("最大化からF11で画面全部", Covers());
+        Key(w, System.Windows.Input.Key.Escape); Pump(400);
+        Check("Escで最大化に戻る", w.FullOn && FitsWork());
         MoveMouse(w, 600, 0); Pump(300);
         Check("上のバーに窓の操作が出る", w.BarShown && w.WinBtns.IsVisible && w.WinBtns.TranslatePoint(new(w.WinBtns.ActualWidth, 0), w) is var corner && Math.Abs(corner.X - w.ActualWidth) < 1 && corner.Y < 1);
         Shot(w, "50-full-buttons");
         MoveMouse(w, 600, 400); Pump(700);
         w.WindowState = WindowState.Minimized; Pump(500);
         w.WindowState = WindowState.Normal; Pump(500);
-        Check("最小化して戻しても全画面のまま", w.FullOn && w.ActualHeight >= SystemParameters.PrimaryScreenHeight, $"{Now()}");
-        w.ToggleFull(); Pump(700);
+        Check("最小化して戻しても広いまま", w.FullOn && FitsWork(), $"{Now()}");
+        w.RestoreWindow(); Pump(700);
+        FullScreen.TestTaskbar = 96;
+        w.Maximize(); Pump(400);
+        Check("タスクバーを常に表示していれば、その分を空ける", Math.Abs(w.ActualHeight / px - (SystemParameters.PrimaryScreenHeight / px - 96)) < 1, $"高さ {w.ActualHeight / px:0}px");
+        w.ToggleFull(); Pump(400);
+        Check("F11ではタスクバーも覆う", Covers());
+        w.ToggleFull(); Pump(400);
+        Check("もう一度F11でタスクバーが戻る", w.FullOn && !Covers());
+        FullScreen.TestTaskbar = 0;
+        SendMessage(src.Handle, 0x1A, 0x2F, 0); Pump(400);
+        Check("タスクバーの設定が変わったら合わせ直す", FitsWork());
+        w.RestoreWindow(); Pump(700);
         Back("最大化から");
         w.OpenViewer(3); Pump(300);
         SendMessage(src.Handle, 0x112, 0xF030, 0); Pump(500);
         Shot(w, "51-viewer-buttons");
         Key(w, System.Windows.Input.Key.Escape); Pump(300);
         Check("1枚表示で広げたら、一覧に戻っても広いまま", !w.ViewerOpen && w.FullOn);
+        w.OpenViewer(3); w.ToggleFull(); Pump(300);
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
+        Check("1枚表示のF11は、Escで最大化の1枚表示に戻る", w.ViewerOpen && w.FullOn && FitsWork());
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
         w.Close();
         Check("広げたまま閉じると、元の大きさも一緒に覚える", Settings.Load() is { Maximized: true, Width: > 1300 and < 1400, Left: 60, Top: 40 }, $"{Settings.Load().Left},{Settings.Load().Top} {Settings.Load().Width}x{Settings.Load().Height}");
         w = new MainWindow { ShowInTaskbar = false, ShowActivated = false };
         w.Show(); Pump(700);
-        Check("次は最初から広がっている", w.FullOn && w.ActualHeight >= SystemParameters.PrimaryScreenHeight, $"{Now()}");
-        w.ToggleFull(); Pump(700);
-        Check("そこから元の窓に戻れる", bounds == Now(), $"{bounds} → {Now()}");
+        Check("次は最初から広がっている", w.FullOn && FitsWork(), $"{Now()}");
+        w.RestoreWindow(); Pump(700);
+        Check("そこから元の窓に戻れて、窓が見えている", bounds == Now() && Visible(w), $"{bounds} → {Now()}");
         w.Close();
         Check("窓に戻して閉じたら、次は窓で開く", !Settings.Load().Maximized);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    /// <summary>WPFではなくWindowsから見て、表示されているか。</summary>
+    static bool Visible(Window w) => IsWindowVisible(new System.Windows.Interop.WindowInteropHelper(w).Handle);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr wp, IntPtr lp);
 
     static void Zoom(string root)
