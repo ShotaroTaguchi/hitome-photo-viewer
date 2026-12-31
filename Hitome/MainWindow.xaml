@@ -41,11 +41,12 @@
 
       <Grid Grid.Column="1">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-        <!-- 全画面では隠しておき、マウスが画面の上端に触れたときだけ写真に重ねて出す -->
+        <!-- 固定していないときと全画面では隠しておき、マウスが上端に触れたときだけ写真に重ねて出す -->
         <Border x:Name="TopBar" Panel.ZIndex="2" VerticalAlignment="Top" BorderBrush="{DynamicResource FloatLine}">
         <Border.RenderTransform><TranslateTransform x:Name="BarShift"/></Border.RenderTransform>
         <DockPanel x:Name="Toolbar" Height="56" Margin="8,0,12,0" LastChildFill="True">
           <Button Style="{StaticResource IconBtn}" Content="&#xE700;" ToolTip="フォルダ一覧の表示 (Ctrl+B)" Click="Sidebar_Click"/>
+          <Button x:Name="BarPinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="BarPin_Click" Margin="4,0,0,0"/>
           <Button x:Name="FullBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE740;" ToolTip="写真だけを全画面で (F11)" Click="Full_Click"/>
           <Button x:Name="LookBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Content="&#xE790;" ToolTip="線の太さ・明るさ" Click="Look_Click" Margin="8,0,0,0"/>
           <Slider x:Name="SizeSlider" DockPanel.Dock="Right" Width="110" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="写真の大きさ (Ctrl+ホイール)。右端で1枚ずつ" Focusable="False" IsMoveToPointEnabled="True"/>
