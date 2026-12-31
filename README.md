@@ -7,6 +7,10 @@ RAW現像で書き出した写真が `2024/京都/現像/…` のように深い
 
 ## 使い方
 
+はじめに **.NET 10 のデスクトップ ランタイム（x64）** を入れてください（無料）。[Microsoftの配布ページ](https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0)の「.NET デスクトップ ランタイム」の列から、Windows の x64 を選びます。名前の似た「ASP.NET Core ランタイム」やただの「.NET ランタイム」では起動しません。すでに .NET 8 以降のデスクトップ ランタイムが入っていれば不要です。
+
+初めて開くときに「WindowsによってPCが保護されました」と出たら、受け取った相手を確かめたうえで「詳細情報」→「実行」を押します（署名のないアプリに出る表示です）。
+
 1. `Hitome.exe` を起動し、「フォルダを追加」で写真の親フォルダを選ぶ（ドラッグ＆ドロップでも可）
 2. 左のフォルダを選ぶと、その配下すべてに絞り込まれる
 3. 検索欄に `京都 現像` のように入れると、パスに両方を含む写真だけになる
@@ -35,7 +39,9 @@ RAW現像で書き出した写真が `2024/京都/現像/…` のように深い
 
 ## 対応形式
 
-JPEG, PNG, TIFF, BMP, GIF(静止画), WebP。HEIC, AVIF, JPEG XL はWindowsに対応する拡張機能が入っている場合に表示できます。RAWファイルは対象外です。
+JPEG, PNG, TIFF, BMP, GIF(静止画), WebP。HEIC, AVIF, JPEG XL はWindowsに対応する拡張機能が入っている場合に表示できます。RAWファイルは対象外です。拡張機能を後から入れたときは、Hitomeを開き直すか F5 を押すと読み直します。
+
+外付けドライブの写真は、つなぎ直せば自動で読み直します。取り外すときに「使用中」と出たら、先に Hitome を閉じてください。
 
 ## ビルド
 
@@ -45,7 +51,7 @@ JPEG, PNG, TIFF, BMP, GIF(静止画), WebP。HEIC, AVIF, JPEG XL はWindowsに�
 dotnet publish Hitome -c Release -o dist
 ```
 
-索引とサムネイルは `%LOCALAPPDATA%\Hitome` に保存されます。消しても作り直されます。
+設定（登録したフォルダなど）・索引・サムネイルは `%LOCALAPPDATA%\Hitome` に保存されます。`index.bin` と `thumbs` は消しても作り直されますが、`settings.json` を消すと登録したフォルダも消えます。
 
 ## 動作確認
 
