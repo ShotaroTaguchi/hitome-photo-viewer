@@ -12,7 +12,12 @@ sealed class PhotoView : FrameworkElement
     Photo? _photo;
     Photo? _next, _prev;
     BitmapSource? _screen, _full, _pendingFull, _thumb;
-    bool _fullLoading, _fit = true, _animating;
+    bool _fit = true, _animating;
+    // 拡大中に写真を切り替えても引き継ぐ、倍率と中心。全体表示に戻すと忘れる
+    (double Scale, Point Center)? _keep;
+    // 原寸は拡大中だけ持つ。1枚が大きいので、読み込みは同時に1つ
+    readonly Dictionary<string, Task<BitmapSource?>> _fulls = [];
+    readonly SemaphoreSlim _decoding = new(1);
     // 倍率は「画像1px あたりの画面px」。中心は画像の相対座標
     double _scale = 1, _toScale = 1;
     Point _center = new(.5, .5), _toCenter = new(.5, .5);
@@ -45,6 +50,7 @@ sealed class PhotoView : FrameworkElement
     internal double ImageWidth => ImageSize.Width * _scale;
     internal bool ScreenReady => _screen != null;
     internal bool FullReady => _full != null;
+    internal Point Center => _toCenter;
 
     public PhotoView()
     {
@@ -75,8 +81,11 @@ sealed class PhotoView : FrameworkElement
         _full = _pendingFull = _screen = null;
         Error = null;
         _thumb = Loader?.Get(p, ThumbSize.Normal);
+        var keys = new[] { p, next, prev }.Where(x => x != null).Select(x => x!.Key).ToHashSet();
+        foreach (var k in _fulls.Keys.Where(k => !keys.Contains(k)).ToArray()) _fulls.Remove(k);
         ResetFit();
         if (Box.W < 8) return;
+        Restore();
         LoadAll();
         InvalidateVisual();
         Changed?.Invoke();
@@ -96,6 +105,8 @@ sealed class PhotoView : FrameworkElement
         _resized.Stop();
         _photo = _next = _prev = null;
         _full = _pendingFull = _screen = _thumb = null;
+        _keep = null;
+        _fulls.Clear();
         _cache.Clear();
         InvalidateVisual();
     }
@@ -126,25 +137,51 @@ sealed class PhotoView : FrameworkElement
         _screen = b;
         if (b == null) Error = "この写真は表示できません" + (error == null ? "" : "\n" + error);
         if (_fit && !_animating) ResetFit();
+        else if (!_fit) LoadFull();
         InvalidateVisual();
         Changed?.Invoke();
     }
 
     async void LoadFull()
     {
-        if (_fullLoading || _full != null || _pendingFull != null || _photo is not { } p || _screen == null) return;
-        if (p.W > 0 && _screen.PixelWidth >= p.W) return; // すでに原寸
-        _fullLoading = true;
-        BitmapSource? b = null;
-        try { b = await Task.Run(() => Imaging.Load(p, 0, 0)); } catch { }
-        _fullLoading = false;
-        if (_photo?.Path == p.Path && !_fit)
+        if (_fit || _full != null || _pendingFull != null || _photo is not { } p || _screen == null) return;
+        if (p.W <= 0 || _screen.PixelWidth < p.W) // 画面サイズ版がすでに原寸なら要らない
         {
+            var b = await FullOf(p);
+            if (b == null) { _fulls.Remove(p.Key); return; }
+            if (_photo?.Path != p.Path || _fit) return;
             // 動いている最中に大きな画像へ差し替えると引っかかるので、止まってから替える
             if (_animating) _pendingFull = b;
             else { _full = b; InvalidateVisual(); }
         }
-        else if (!_fit && _photo != null) LoadFull();
+        // 次の写真も原寸で用意して、切り替えた瞬間からくっきり見えるようにする
+        if (_next is { Cloud: false } n && !_fit) _ = FullOf(n);
+    }
+
+    Task<BitmapSource?> FullOf(Photo p) => _fulls.TryGetValue(p.Key, out var t) ? t : _fulls[p.Key] = DecodeFull(p);
+
+    async Task<BitmapSource?> DecodeFull(Photo p)
+    {
+        await _decoding.WaitAsync();
+        try
+        {
+            if (p.Path != _photo?.Path && p.Path != _next?.Path) return null; // 通り過ぎた写真は読まない
+            return await Task.Run(() => { try { return (BitmapSource?)Imaging.Load(p, 0, 0); } catch { return null; } });
+        }
+        finally { _decoding.Release(); }
+    }
+
+    /// <summary>前の写真で拡大していたら、同じ倍率・同じ位置で表示する。</summary>
+    void Restore()
+    {
+        if (_keep is not { } keep) return;
+        double fit = FitScale;
+        _scale = _toScale = Math.Clamp(keep.Scale, fit, Math.Max(8, fit));
+        _toCenter = keep.Center;
+        Clamp(); // この写真に収まらない分だけ寄せる。覚えている値は変えないので、次の写真では元の位置に戻る
+        _center = _toCenter;
+        _fit = _scale <= fit * 1.001;
+        if (!_fit && _photo != null && _fulls.TryGetValue(_photo.Key, out var t) && t.IsCompletedSuccessfully) _full = t.Result;
     }
 
     void ResetFit()
@@ -208,7 +245,8 @@ sealed class PhotoView : FrameworkElement
         _toCenter = new(px - dx / (s.Width * scale), py - dy / (s.Height * scale));
         Clamp();
         _fit = scale <= fit * 1.001;
-        if (!_fit) LoadFull(); else _full = _pendingFull = null;
+        _keep = _fit ? null : (_toScale, _toCenter);
+        if (!_fit) LoadFull(); else { _full = _pendingFull = null; _fulls.Clear(); }
         if (!_animating) { _animating = true; _lastFrame = TimeSpan.Zero; CompositionTarget.Rendering += Animate; }
         Changed?.Invoke();
     }
@@ -272,6 +310,12 @@ sealed class PhotoView : FrameworkElement
         _toCenter -= new Vector((p.X - from.X) * d / (s.Width * _toScale), (p.Y - from.Y) * d / (s.Height * _toScale));
         Clamp();
         if (!_animating) _center = _toCenter;
+        // 画面より小さい向きは動かせないので、覚えている位置はそのままにする
+        if (_keep is { } k)
+        {
+            var (bw, bh) = Box;
+            _keep = (_toScale, new(s.Width * _toScale > bw ? _toCenter.X : k.Center.X, s.Height * _toScale > bh ? _toCenter.Y : k.Center.Y));
+        }
         _drag = p;
         InvalidateVisual();
         Moved?.Invoke();
