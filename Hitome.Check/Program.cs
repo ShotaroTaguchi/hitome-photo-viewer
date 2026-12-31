@@ -1,6 +1,6 @@
 // 動作確認用。テスト写真を作り、画面外に実物のウィンドウを開いて操作し、結果と画面画像を出力する。
 //   Hitome.Check <作業フォルダ> samples|decode|browse|large
-//   Hitome.Check <作業フォルダ> shots <写真フォルダ> <出力先>  READMEの画像を撮る。1枚表示は、名前順で最初の写真
+//   Hitome.Check <作業フォルダ> shots <写真フォルダ> <出力先> [1枚表示にするファイル名]  READMEの画像を撮る
 // samples を先に1回実行しておけば、残りは同時に実行できる。
 using System.Diagnostics;
 using System.Windows;
@@ -48,7 +48,7 @@ static class Program
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Hitome;component/Theme.xaml", UriKind.Relative) });
         app.DispatcherUnhandledException += (_, e) => { Check("例外なし", false, e.Exception); e.Handled = true; };
 
-        if (part == "shots") Shots(args[2], args[3]);
+        if (part == "shots") Shots(args[2], args[3], args.ElementAtOrDefault(4));
         else if (part == "decode") Decoding(photos);
         else if (part == "browse") Browse(photos);
         else if (part == "zoom") Zoom(photos);
@@ -917,21 +917,50 @@ static class Program
     }
 
     /// <summary>READMEに載せる画像。</summary>
-    static void Shots(string photos, string to)
+    static void Shots(string photos, string to, string? pick)
     {
         var w = Open();
         w.Width = 1280; w.Height = 800;
         w.AddRoots([photos]);
         Until(() => !w.Busy, 60000);
-        w.SetView(SortMode.Name, GroupMode.None);
-        w.Photos.RowHeight = 220; w.UpdateLayout(); Pump(1500);
+        w.SetView(SortMode.Newest, GroupMode.None);
+        // 階層が見えるように全部開き、archives は「外した」例にする
+        var toggle = typeof(MainWindow).GetMethod("Toggle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        while (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Children.Count > 0 && !r.Expanded) is { } closed) toggle.Invoke(w, [closed]);
+        if (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Name == "archives") is { } off) w.SetFolderVisible(off, false);
+        // 最後の段まで埋まる大きさのうち、左の一覧と高さが揃うものを選ぶ
+        w.MinHeight = 0; w.Height = 2000; w.UpdateLayout();
+        double chrome = w.ActualHeight - w.Photos.ActualHeight, side = 64 + w.FolderList.Items.Count * 37 + 64;
+        bool Filled() => w.Photos.HitTest(new(w.Photos.ActualWidth - 32, w.Photos.Extent - 40)) >= 0;
+        (double Width, double Row, double Extent) best = (1280, 220, 0);
+        for (double width = 1200; width <= 1480; width += 20)
+        {
+            w.Width = width;
+            for (double row = 150; row < 300; row += 3)
+            {
+                w.Photos.RowHeight = row; w.UpdateLayout();
+                double e = w.Photos.Extent;
+                if (Filled() && Math.Abs(e - side) < Math.Abs(best.Extent - side)) best = (width, row, e);
+            }
+        }
+        w.Width = best.Width; w.Photos.RowHeight = best.Row; w.UpdateLayout();
+        w.Height = Math.Max(w.Photos.Extent, side) + chrome; w.UpdateLayout();
+        Console.WriteLine($"     一覧の高さ {w.Photos.Extent:0} / 左 {side:0} / 窓の幅 {best.Width} / 大きさ {best.Row}");
+        Pump(1500);
         Shot(w, "readme-list");
-        w.OpenViewer(0);
+        w.Width = 1280; w.Height = 720 + chrome; w.UpdateLayout();
+        w.OpenViewer(Math.Max(0, w.Photos.Items.ToList().FindIndex(p => p.Name == pick)));
         Until(() => w.View.ScreenReady); Pump(500);
         Shot(w, "readme-photo");
         w.Close();
         Directory.CreateDirectory(to);
-        foreach (var n in new[] { "list", "photo" }) File.Copy(Path.Combine(_work, $"readme-{n}.png"), Path.Combine(to, n + ".png"), true);
+        foreach (var n in new[] { "list", "photo" })
+        {
+            var jpg = new JpegBitmapEncoder { QualityLevel = 88 };
+            jpg.Frames.Add(BitmapFrame.Create(new Uri(Path.Combine(_work, $"readme-{n}.png")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad));
+            using var fs = File.Create(Path.Combine(to, n + ".jpg"));
+            jpg.Save(fs);
+        }
     }
 
     static void Large(string root)
