@@ -61,6 +61,7 @@ static class Program
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
         else if (part == "update") Update(photos);
+        else if (part == "unread") Unread(photos);
         else Large(many);
         Console.WriteLine(_fail == 0 ? "すべて成功" : $"{_fail}件失敗");
         return _fail;
@@ -116,6 +117,7 @@ static class Program
         using var fs = File.Create(Path.Combine(_work, name + ".png"));
         e.Save(fs);
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
     static void Key(MainWindow w, Key k) => w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = UIElement.PreviewKeyDownEvent });
 
     static string ExifText(MainWindow w) => string.Join(" | ", w.ExifMain.Children.Cast<TextBlock>().Concat(w.ExifGear.Children.Cast<TextBlock>())
@@ -888,6 +890,110 @@ static class Program
     }
 
     /// <summary>壊れた設定、つながっていないフォルダ、読めない写真など、ほかの人の環境で起きそうなこと。</summary>
+    /// <summary>読めない・外れている・書き出し中・書き出し直しなど、写真の側の都合で起きること。</summary>
+    static void Unread(string photos)
+    {
+        Console.WriteLine("-- 読めない写真、変わる写真");
+        string top = Path.Combine(_work, "unread"), root = Path.Combine(top, "photos"), sub = Path.Combine(root, "locked"), off = root + "_off";
+        void Acl(string args) { using var p = Process.Start(new ProcessStartInfo("icacls", $"\"{sub}\" {args}") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!; p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+        string me = Environment.UserName;
+        if (Directory.Exists(top)) { if (Directory.Exists(sub)) Acl($"/remove:d \"{me}\""); Directory.Delete(top, true); } // この確認で作ったものだけが入っている
+        Directory.CreateDirectory(sub);
+        var src = Directory.GetFiles(Path.Combine(photos, "2024"), "*.jpg", SearchOption.AllDirectories);
+        string a = Path.Combine(root, "a.jpg"), b = Path.Combine(root, "b.jpg");
+        File.Copy(src[0], a); File.Copy(src[1], b);
+        for (int i = 0; i < 3; i++) File.Copy(src[2 + i], Path.Combine(sub, $"l{i}.jpg"));
+        int Thumbs() => Directory.GetFiles(Settings.DataDir, "*.jpg", SearchOption.AllDirectories).Length;
+        var w = Open(); w.AddRoots([root]);
+        void F5() { Key(w, System.Windows.Input.Key.F5); Pump(300); Until(() => !w.Busy); Pump(300); }
+        Until(() => w.LibraryCount == 5 && !w.Busy);
+
+        // 権限
+        bool blocked; int kept, thumbs;
+        Acl($"/deny \"{me}\":(OI)(CI)(RX)");
+        try
+        {
+            try { Directory.GetFiles(sub); blocked = false; } catch (UnauthorizedAccessException) { blocked = true; }
+            F5(); (kept, thumbs) = (w.LibraryCount, Thumbs());
+        }
+        finally { Acl($"/remove:d \"{me}\""); }
+        Check("権限がなくて読めないフォルダの写真を、消えたと取り違えない", blocked && kept == 5 && thumbs == 5, $"{blocked} {kept}枚 縮小画像{thumbs}");
+        File.Delete(Path.Combine(sub, "l2.jpg")); F5();
+        Check("本当に消えた写真は、一覧からも消える", w.LibraryCount == 4 && Thumbs() == 4, $"{w.LibraryCount} {Thumbs()}");
+
+        // 大文字・小文字だけの改名
+        Directory.Move(sub, sub + "x"); Directory.Move(sub + "x", Path.Combine(root, "Locked"));
+        Check("大文字・小文字だけの改名も反映する", Until(() => w.Photos.Items.Count(p => p.Dir.EndsWith("\\Locked")) == 2, 8000));
+        Until(() => !w.Busy);
+
+        // 外れていたドライブが戻る
+        w.Close(); Pump(300);
+        Directory.Move(root, off);
+        w = Open(); Until(() => w.LibraryCount == 4 && !w.Busy); Pump(300);
+        int at = w.Photos.IndexOf(a); var ph = w.Photos.Items[at];
+        w.Photos.Exifs.Want([ph]); Pump(500);
+        bool unread = w.Photos.Exifs.Get(ph) == null;
+        w.OpenViewer(at); bool error = Until(() => w.View.Error != null, 8000);
+        Directory.Move(off, root); F5(); // 1枚表示のままF5
+        Check("つなぎ直すと、1枚表示のエラーが消えて写真が出る", error && Until(() => w.View.ScreenReady && w.View.Error == null, 5000), $"{error} {w.View.Error}");
+        w.Photos.Exifs.Want([ph]);
+        Check("つなぎ直すと、Exifも出る", unread && Until(() => w.Photos.Exifs.Get(ph) is { IsEmpty: false }, 5000), unread);
+
+        // 古い読み込みが、新しい写真の表示より後に終わる
+        var old = new Photo(a, ph.Size, ph.MtimeUtc - 10000000, false).With(ph.W, ph.H, 1, null);
+        var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var cache = (System.Collections.IDictionary)typeof(PhotoView).GetField("_cache", bf)!.GetValue(w.View)!;
+        var slow = new TaskCompletionSource<BitmapSource?>();
+        cache[(string)typeof(PhotoView).GetMethod("CacheKey", bf)!.Invoke(w.View, [old])!] = slow.Task;
+        w.View.Show(old, null, null); Pump(100);
+        w.View.Show(ph, null, null); Until(() => w.View.ScreenReady); Pump(200);
+        var fresh = w.View.Shown;
+        var stale = BitmapSource.Create(30, 20, 96, 96, PixelFormats.Bgr24, null, new byte[1800], 90); stale.Freeze();
+        slow.SetResult(stale); Pump(300);
+        Check("書き出し直した写真を、古い画像で上書きしない", fresh != null && ReferenceEquals(w.View.Shown, fresh));
+
+        // このスレッドの中だけで、Ctrlを押したことにする
+        var keys = new byte[256]; keys[0x11] = keys[0xA2] = 0x80; SetKeyboardState(keys);
+        bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        Key(w, System.Windows.Input.Key.F); SetKeyboardState(new byte[256]); Pump(200);
+        Check("1枚表示のCtrl+Fは、一覧に戻って検索欄に入る", ctrl && !w.ViewerOpen && !w.FullOn && FocusManager.GetFocusedElement(w) == w.Search, $"{ctrl} {w.ViewerOpen} {w.FullOn} {FocusManager.GetFocusedElement(w)}");
+        w.OpenViewer(0); Key(w, System.Windows.Input.Key.F); Pump(200);
+        Check("Fだけなら、これまでどおり全画面", w.ViewerOpen && w.FullOn);
+        Key(w, System.Windows.Input.Key.F); Pump(200);
+
+        w.CloseViewer();
+
+        // 書き出しが続く
+        int before = w.LibraryCount, first = 0;
+        for (int i = 0; i < 10; i++) { File.Copy(src[5 + i % 5], Path.Combine(root, $"n{i}.jpg")); Pump(1000); if (first == 0 && w.LibraryCount > before) first = i + 1; }
+        Check("書き出しが続く間も、途中まで出る", first is > 0 and <= 7, $"{first}枚目");
+        Check("書き出しが終われば、全部出る", Until(() => w.LibraryCount == before + 10 && !w.Busy, 10000), w.LibraryCount);
+
+        // 透明な部分
+        var dv = new DrawingVisual(); using (var dc = dv.RenderOpen()) dc.DrawRectangle(Brushes.Black, null, new(180, 0, 40, 300));
+        void Png(string name, bool clear)
+        {
+            var rb = new RenderTargetBitmap(400, 300, 96, 96, PixelFormats.Pbgra32);
+            if (!clear) { var bg = new DrawingVisual(); using (var dc = bg.RenderOpen()) dc.DrawRectangle(Brushes.White, null, new(0, 0, 400, 300)); rb.Render(bg); }
+            rb.Render(dv);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(rb)); using var fs = File.Create(Path.Combine(top, name)); enc.Save(fs);
+        }
+        Png("clear.png", true); Png("solid.png", false);
+        var store = new ThumbStore();
+        (byte Alpha, bool Png) Thumb(string name)
+        {
+            var fi = new FileInfo(Path.Combine(top, name)); var p = new Photo(fi.FullName, fi.Length, fi.LastWriteTimeUtc.Ticks, false).With(400, 300, 1, null);
+            store.Ensure(p);
+            var t = new FormatConvertedBitmap(store.Load(p, ThumbSize.Normal), PixelFormats.Bgra32, null, 0); // 保存したものを読み直す
+            var px = new byte[4]; t.CopyPixels(new Int32Rect(20, 150, 1, 1), px, 4, 0);
+            var saved = Directory.GetFiles(Settings.DataDir, p.Key + ".jpg", SearchOption.AllDirectories).Single();
+            return (px[3], File.ReadAllBytes(saved)[0] == 0x89);
+        }
+        var (clear, solid) = (Thumb("clear.png"), Thumb("solid.png"));
+        Check("透明な部分が、一覧で黒くならない", clear == (0, true) && solid == (255, false), $"{clear} {solid}");
+        w.Close();
+    }
+
     static void Safe(string photos)
     {
         Console.WriteLine("-- 壊れにくさ");

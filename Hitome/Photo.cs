@@ -28,13 +28,13 @@ public sealed class Photo(string path, long size, long mtimeUtc, bool cloud)
 
     /// <summary>サムネイルのキー。ファイルが更新されると変わる。</summary>
     public string Key => _key ??= Convert.ToHexString(
-        SHA1.HashData(Encoding.UTF8.GetBytes($"{Path.ToUpperInvariant()}|{MtimeUtc}|{Size}")));
+        SHA1.HashData(Encoding.UTF8.GetBytes($"{Path.ToUpperInvariant()}|{MtimeUtc}|{Size}{(Imaging.MayBeClear(Path) ? "|a" : "")}")));
     string? _key;
 
     public bool SameFile(Photo o) => Size == o.Size && MtimeUtc == o.MtimeUtc;
 
-    /// <summary>OneDriveの「空き容量を増やす」などで、中身は同じまま置き場所だけが変わったもの。</summary>
-    public Photo WithCloud(bool cloud) => cloud == Cloud ? this : new(Path, Size, MtimeUtc, cloud)
+    /// <summary>中身は同じまま、置き場所(OneDriveの「空き容量を増やす」など)や、名前の大文字・小文字だけが変わったもの。</summary>
+    public Photo At(Photo now) => now.Cloud == Cloud && now.Path == Path ? this : new(now.Path, Size, MtimeUtc, now.Cloud)
     {
         HasMeta = HasMeta, W = W, H = H, Orientation = Orientation, Taken = Taken,
     };

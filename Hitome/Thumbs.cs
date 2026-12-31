@@ -38,7 +38,8 @@ sealed partial class ThumbStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var enc = new JpegBitmapEncoder { QualityLevel = 84 };
+            // 透明な部分はJPEGにすると黒くなるので、PNGのまま保存する(読むときは中身で見分けるので、名前は同じでよい)
+            BitmapEncoder enc = Imaging.MayBeClear(p.Path) && Imaging.HasClear(b) ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 84 };
             enc.Frames.Add(BitmapFrame.Create(b, null, null, null));
             using (var fs = File.Create(tmp)) enc.Save(fs);
             File.Move(tmp, path, true);

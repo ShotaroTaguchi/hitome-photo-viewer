@@ -213,6 +213,22 @@ public partial class MainWindow : Window
             Refresh(true);
         }
         UpdateEmpty();
+        if (t == null) RetryUnread();
+    }
+
+    /// <summary>ドライブが外れていて読めなかったものを、フォルダを確かめ終えるたびに読み直せるようにする。</summary>
+    void RetryUnread()
+    {
+        _loader.Retry();
+        Photos.Exifs.Retry();
+        Photos.QueueRedraw();
+        if (!ViewerOpen || _gone || !View.Unreachable || _shown is not { } p) return;
+        Task.Run(() => File.Exists(p.Path)).ContinueWith(t =>
+        {
+            if (!t.Result || !ViewerOpen || _gone || !View.Unreachable || _shown != p) return;
+            _exifs.Clear();
+            ShowAt(_index);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     void ClearSearch() { Search.Text = ""; _searchDelay.Stop(); }
@@ -462,7 +478,7 @@ public partial class MainWindow : Window
             int i = _viewPath == null ? -1 : Photos.IndexOf(_viewPath);
             if (i >= 0)
             {
-                bool changed = _shown is { } s && (!s.SameFile(items[i]) || (!s.HasMeta && items[i].HasMeta && View.IsFit));
+                bool changed = _shown is { } s && (!s.SameFile(items[i]) || s.Path != items[i].Path || (!s.HasMeta && items[i].HasMeta && View.IsFit));
                 _index = i;
                 if (changed || _gone) ShowAt(i); else UpdateViewerText();
             }
@@ -1271,6 +1287,8 @@ public partial class MainWindow : Window
     {
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F11) { ToggleFull(); e.Handled = true; return; }
+        if (e.Key == Key.F5) { _loader.Retry(); Photos.Exifs.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }
+        if (ctrl && e.Key == Key.F && ViewerOpen) CloseViewer(); // 検索は一覧で行う
         if (ViewerOpen)
         {
             e.Handled = true;
@@ -1298,7 +1316,6 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && _full && !Search.IsKeyboardFocusWithin) { if (_screen.Cover) ToggleFull(); else RestoreWindow(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.F) { ShowBar(true); Search.Focus(); Search.SelectAll(); e.Handled = true; return; }
         if (ctrl && e.Key == Key.B) { Sidebar_Click(null, null); e.Handled = true; return; }
-        if (e.Key == Key.F5) { _loader.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }
         if (Search.IsKeyboardFocusWithin)
         {
             if (e.Key == Key.Escape) { Search.Text = ""; Photos.Focus(); e.Handled = true; }

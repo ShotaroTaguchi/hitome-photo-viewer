@@ -32,7 +32,7 @@ sealed class Library : IDisposable
     public Library(ThumbStore store)
     {
         _store = store;
-        _debounce = new Timer(_ => Rescan());
+        _debounce = new Timer(_ => Settle());
     }
 
     public void Start(IEnumerable<string> roots)
@@ -62,11 +62,26 @@ sealed class Library : IDisposable
     public void Reload() { _retry = true; _unwatchable.Clear(); Rescan(); }
     /// <summary>外付けドライブがつながった。</summary>
     public void Reconnected() { _unwatchable.Clear(); RescanSoon(); }
-    /// <summary>変更が続くことが多いので、少し落ち着いてから確かめ直す。</summary>
+    long _since, _listMs; // 確かめ直しを待ち始めた時刻と、前回フォルダを調べるのにかかった時間
+    volatile bool _listing;
+
+    /// <summary>
+    /// 変更が続くことが多いので、少し落ち着いてから確かめ直す。書き出しなどで長く続くときは、数秒ごとに途中まで出す。
+    /// 写真が多くて調べるのに時間がかかる場合は、その分だけ間を空ける。
+    /// </summary>
     public void RescanSoon()
     {
-        try { if (!_disposed) _debounce.Change(1500, Timeout.Infinite); }
+        long now = Environment.TickCount64, first = Interlocked.CompareExchange(ref _since, now, 0);
+        long wait = first == 0 ? 1500 : Math.Clamp(first + Math.Max(4000, Interlocked.Read(ref _listMs) * 10) - now, 0, 1500);
+        try { if (!_disposed) _debounce.Change(wait, Timeout.Infinite); }
         catch (ObjectDisposedException) { } // ちょうど閉じたところ
+    }
+
+    void Settle()
+    {
+        Interlocked.Exchange(ref _since, 0);
+        // フォルダを調べている途中でやり直すと、変更が続く間ずっと終わらない。調べ終えてから、もう一度調べる
+        if (_listing) _wake.Set(); else Rescan();
     }
 
     public static bool IsUnder(string path, string dir)
@@ -90,6 +105,7 @@ sealed class Library : IDisposable
             try { Watch(roots); Scan(roots, cts.Token); }
             catch (OperationCanceledException) { }
             catch (Exception e) { Failed = true; Status?.Invoke("読み込みエラー: " + e.Message); }
+            finally { _listing = false; }
         }
     }
 
@@ -98,24 +114,44 @@ sealed class Library : IDisposable
         Status?.Invoke("フォルダを確認中…");
         var found = new Dictionary<string, Photo>(StringComparer.OrdinalIgnoreCase);
         bool allOnline = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _listing = true;
         foreach (var root in roots)
         {
             try
             {
                 if (!Directory.Exists(root)) throw new DirectoryNotFoundException();
-                foreach (var p in Enumerate(root))
+                using var files = new Walker(root);
+                while (files.MoveNext())
                 {
+                    var p = files.Current;
                     ct.ThrowIfCancellationRequested();
-                    found[p.Path] = _known.TryGetValue(p.Path, out var k) && k.SameFile(p) && !(_retry && k.HasMeta && k.W == 0) ? k.WithCloud(p.Cloud) : p;
+                    found[p.Path] = _known.TryGetValue(p.Path, out var k) && k.SameFile(p) && !(_retry && k.HasMeta && k.W == 0) ? k.At(p) : p;
                 }
                 // 途中で抜かれると、残りは「空」に見えるだけのことがある。消えたと取り違えない
                 if (!Directory.Exists(root)) throw new DirectoryNotFoundException();
+                if (files.Denied) KeepDenied(root);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // 外付けドライブ等が未接続、または途中で切れた: 索引は消さずに残し、ほかのフォルダは続ける
                 allOnline = false;
                 foreach (var p in _known.Values) if (IsUnder(p.Path, root)) found.TryAdd(p.Path, p);
+            }
+        }
+        _listing = false;
+        Interlocked.Exchange(ref _listMs, clock.ElapsedMilliseconds);
+
+        // 権限がなくて中を見られなかったフォルダの写真は、消えたと取り違えずに残す
+        void KeepDenied(string root)
+        {
+            var denied = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in _known.Values)
+            {
+                if (!IsUnder(p.Path, root) || found.ContainsKey(p.Path)) continue;
+                ct.ThrowIfCancellationRequested();
+                if (!denied.TryGetValue(p.Dir, out var no)) denied[p.Dir] = no = IsDenied(p.Dir);
+                if (no || File.Exists(p.Path)) found[p.Path] = p;
             }
         }
         _retry = false;
@@ -186,16 +222,30 @@ sealed class Library : IDisposable
         ct.ThrowIfCancellationRequested();
     }
 
-    static FileSystemEnumerable<Photo> Enumerate(string root)
+    static bool IsDenied(string dir)
     {
-        const FileAttributes offline = FileAttributes.Offline | (FileAttributes)0x400000; // RECALL_ON_DATA_ACCESS
-        return new(root,
-            (ref FileSystemEntry e) => new Photo(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.Ticks, (e.Attributes & offline) != 0),
-            new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 32 })
+        try { using var e = Directory.EnumerateFileSystemEntries(dir).GetEnumerator(); e.MoveNext(); return false; }
+        catch (UnauthorizedAccessException) { return true; }
+        catch (IOException) { return false; }
+    }
+
+    /// <summary>フォルダの中の写真を順に返す。権限のない場所は飛ばし、飛ばしたことを覚えておく。</summary>
+    sealed class Walker(string root) : FileSystemEnumerator<Photo>(root,
+        new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, MaxRecursionDepth = 32 })
+    {
+        const FileAttributes Offline = FileAttributes.Offline | (FileAttributes)0x400000; // RECALL_ON_DATA_ACCESS
+        public bool Denied { get; private set; }
+
+        protected override Photo TransformEntry(ref FileSystemEntry e) =>
+            new(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.Ticks, (e.Attributes & Offline) != 0);
+        protected override bool ShouldIncludeEntry(ref FileSystemEntry e) => !e.IsDirectory && Imaging.IsPhoto(e.FileName);
+        protected override bool ShouldRecurseIntoEntry(ref FileSystemEntry e) =>
+            (e.Attributes & FileAttributes.ReparsePoint) == 0 || !LoopsBack(e.ToFullPath());
+        protected override bool ContinueOnError(int error)
         {
-            ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory && Imaging.IsPhoto(e.FileName),
-            ShouldRecursePredicate = (ref FileSystemEntry e) => (e.Attributes & FileAttributes.ReparsePoint) == 0 || !LoopsBack(e.ToFullPath()),
-        };
+            if (error != 5) return false; // ERROR_ACCESS_DENIED
+            return Denied = true;
+        }
     }
 
     /// <summary>自分の上位を指すリンク。たどると同じ写真が何重にも増える。</summary>

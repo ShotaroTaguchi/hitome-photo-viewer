@@ -28,6 +28,8 @@ sealed class PhotoView : FrameworkElement
 
     public ThumbLoader? Loader { get; set; }
     public string? Error { get; private set; }
+    /// <summary>壊れているのではなく、ドライブが外れているなどで開けなかった。</summary>
+    internal bool Unreachable { get; private set; }
     /// <summary>オンラインのみの写真を取り寄せていて、まだ何も見せられない。</summary>
     public bool Fetching => _photo is { Cloud: true } && Shown == null && Error == null;
     public event Action? Changed;
@@ -87,6 +89,7 @@ sealed class PhotoView : FrameworkElement
         (_photo, _next, _prev) = (p, next, prev);
         _full = _pendingFull = _screen = null;
         Error = null;
+        Unreachable = false;
         _thumb = Loader?.Get(p, ThumbSize.Normal);
         var keys = new[] { p, next, prev }.Where(x => x != null).Select(x => x!.Key).ToHashSet();
         foreach (var k in _fulls.Keys.Where(k => !keys.Contains(k)).ToArray()) _fulls.Remove(k);
@@ -133,16 +136,18 @@ sealed class PhotoView : FrameworkElement
         var (w, h) = Box;
         var key = CacheKey(p);
         string? error = null;
+        bool away = false;
         if (!_cache.TryGetValue(key, out var task))
             _cache[key] = task = Task.Run(() =>
             {
                 try { return (BitmapSource?)Imaging.Load(p, w, h); }
-                catch (Exception e) { error = e.Message; return null; }
+                catch (Exception e) { error = e.Message; away = e is IOException or UnauthorizedAccessException; return null; }
             });
         var b = await task;
         if (b == null) _cache.Remove(key); // 次に開いたとき再試行
-        if (!show || _photo?.Path != p.Path) return;
+        if (!show || _photo?.Key != p.Key) return;
         Swap(() => _screen = b);
+        Unreachable = b == null && away;
         if (b == null) Error = "この写真は表示できません" + (error == null ? "" : "\n" + error);
         if (_fit && !_animating) ResetFit();
         else if (!_fit) LoadFull();
@@ -157,7 +162,7 @@ sealed class PhotoView : FrameworkElement
         {
             var b = await FullOf(p);
             if (b == null) { _fulls.Remove(p.Key); return; }
-            if (_photo?.Path != p.Path || _fit) return;
+            if (_photo?.Key != p.Key || _fit) return;
             // 動いている最中に大きな画像へ差し替えると引っかかるので、止まってから替える
             if (_animating) _pendingFull = b;
             else { Swap(() => _full = b); InvalidateVisual(); }
