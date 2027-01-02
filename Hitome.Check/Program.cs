@@ -841,7 +841,7 @@ static class Program
         Check("最初のチェックに戻せる", w.Photos.Items.Count == some && Row(y2025).Check == false && Row(y2024).Check == true && !Back().IsEnabled && Settings.Load() is { RulesBefore: null, FolderRules.Count: 1 }, w.CountText.Text);
         w.Close(); Pump(300);
 
-        // 1.15までの設定で、フォルダを1つ選んであったとき
+        // 1.14までの設定で、フォルダを1つ選んであったとき
         var file = Path.Combine(Settings.DataDir, "settings.json");
         File.WriteAllText(file, File.ReadAllText(file).Replace("\"RulesBefore\": null", "\"TileGap\": 9, \"Folder\": " + System.Text.Json.JsonSerializer.Serialize(kyoto)));
         bool old = File.ReadAllText(file).Contains("\"Folder\"");
