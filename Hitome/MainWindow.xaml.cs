@@ -70,6 +70,11 @@ public partial class MainWindow : Window
 
         Width = Math.Max(MinWidth, _s.Width);
         Height = Math.Max(MinHeight, _s.Height);
+        FitSide(); FitInfo();
+        SizeChanged += (_, _) => { FitSide(); FitInfo(); };
+        SideEdge.DragDelta += (_, e) => { _s.SideWidth = SideWidthIn(Side.Width + e.HorizontalChange); FitSide(); };
+        foreach (var edge in new[] { ListInfoEdge, InfoEdge })
+            edge.DragDelta += (_, e) => { _s.InfoWidth = InfoWidthIn(Info.Width - e.HorizontalChange); FitInfo(); };
         if (_s.Left + 100 < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth
             && _s.Left + Width > SystemParameters.VirtualScreenLeft + 100
             && _s.Top >= SystemParameters.VirtualScreenTop
@@ -627,7 +632,7 @@ public partial class MainWindow : Window
         _syncing = false;
     }
 
-    void Toggle(FolderRow r)
+    internal void Toggle(FolderRow r)
     {
         if (r.Children.Count == 0 || r.Path == null) return;
         if (!_expanded.Remove(r.Path)) _expanded.Add(r.Path);
@@ -805,6 +810,30 @@ public partial class MainWindow : Window
         ((Grid)Side.Parent).Children.Remove(Side);
         to.Children.Add(Side);
         if (lend) Side.BorderThickness = new(0, 0, 1, 0);
+    }
+
+    /// <summary>左右のパネルの幅の範囲。写真が主役なので窓の1/4まで。狭い窓でも、はじめの幅までは広げられる。</summary>
+    double PaneWidth(double want, double min, double first) => Math.Clamp(want, min, Math.Max(first, (ActualWidth > 0 ? ActualWidth : Width) / 4));
+    double SideWidthIn(double want) => PaneWidth(want, 200, 280);
+    double InfoWidthIn(double want) => PaneWidth(want, 220, 290);
+
+    /// <summary>覚えている幅を、いまの窓に収まるようにして使う。覚えた値は変えないので、窓を広げると戻る。</summary>
+    void FitSide()
+    {
+        double to = SideWidthIn(_s.SideWidth);
+        if (to == Side.Width) return;
+        Side.Width = to;
+        if (ViewerOpen && SideDocked) Viewer.Margin = new(to, 0, 0, 0);
+        if (Side.Parent != Browser && _s.Sidebar) Browser.ColumnDefinitions[0].MinWidth = to;
+    }
+
+    /// <summary>情報パネルの幅。一覧と1枚表示で同じにする。</summary>
+    void FitInfo()
+    {
+        double to = InfoWidthIn(_s.InfoWidth);
+        if (to == Info.Width) return;
+        Info.Width = ListInfo.Width = to;
+        LayoutInfo();
     }
 
     void LayoutSide()

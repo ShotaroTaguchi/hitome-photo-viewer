@@ -5,9 +5,9 @@ cd "$(dirname "$0")/../Hitome.Check" || exit 1
 dotnet build -c Release -v q -nologo | grep -E "error|warning" | sort -u
 X=./bin/Release/net8.0-windows/Hitome.Check.exe
 "$X" "$1" samples
-ALL="decode browse look wall side view large keep safe update unread same full input order rename pins wheel fast trash checks"
-for p in $ALL; do timeout 100 "$X" "$1" $p > "$1/$p.log" 2>&1 & done
-wait
+ALL="decode browse look wall side view large keep safe update unread same full input order rename pins wheel fast trash checks pick edge"
+# 一斉に動かすとメモリが足りなくなることがあるので、同時には10項目まで
+printf '%s\n' $ALL | xargs -P 10 -I{} sh -c 'timeout 200 "$1" "$2" {} > "$2/{}.log" 2>&1 || echo "{}: 終了コード $?"' _ "$X" "$1"
 # 動きの滑らかさを測るので、ほかと同時には動かさない
 timeout 60 "$X" "$1" zoom > "$1/zoom.log" 2>&1
 for p in $ALL zoom; do cat "$1/$p.log"; done

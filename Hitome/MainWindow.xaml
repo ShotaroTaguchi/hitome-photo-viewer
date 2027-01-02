@@ -9,6 +9,7 @@
       <!-- サイドバー。固定していないときは隠しておき、マウスが左端に触れたときだけ写真に重ねて出す -->
       <Border x:Name="Side" Width="280" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" HorizontalAlignment="Left" Panel.ZIndex="3">
       <Border.RenderTransform><TranslateTransform x:Name="SideShift"/></Border.RenderTransform>
+      <Grid>
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Height="48" Margin="20,0,8,0">
           <Button x:Name="PinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="Pin_Click"/>
@@ -21,9 +22,9 @@
           </StackPanel>
         </Button>
         <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Foreground="{DynamicResource Sub}" FontSize="12" Margin="20,8,12,2" TextTrimming="CharacterEllipsis"/>
-        <Grid x:Name="FolderArea" Background="Transparent" ClipToBounds="True">
+        <Grid x:Name="FolderArea" Background="Transparent" ClipToBounds="True" Margin="0,0,3,0">
         <ListBox x:Name="FolderList" Background="Transparent" BorderThickness="0" Padding="0" ItemContainerStyle="{StaticResource FolderItem}"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible" VirtualizingPanel.ScrollUnit="Pixel">
           <ListBox.ItemTemplate>
             <DataTemplate>
               <DockPanel Margin="{Binding Indent}" Background="Transparent" Opacity="{Binding Fade}">
@@ -59,6 +60,9 @@
         </Border>
         </Grid>
       </DockPanel>
+      <!-- 右端の境目をつかんで幅を変える。スクロールバーとは重ねない -->
+      <Thumb x:Name="SideEdge" Style="{StaticResource EdgeThumb}" Width="8" Margin="0,0,-5,0" HorizontalAlignment="Right" Cursor="SizeWE"/>
+      </Grid>
       </Border>
 
       <Grid Grid.Column="1">
@@ -107,7 +111,11 @@
         <Grid x:Name="ListArea" Grid.Row="1">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Border x:Name="ListInfo" Grid.Column="2" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
-            <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ListInfoPanel" Margin="22,72,22,20"/></ScrollViewer>
+            <Grid>
+              <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ListInfoPanel" Margin="22,72,22,20"/></ScrollViewer>
+              <!-- つかむ所はパネルの内側に取り、隣のスクロールバーとは重ねない -->
+              <Thumb x:Name="ListInfoEdge" Style="{StaticResource EdgeThumb}" Width="10" Margin="-2,0,0,0" HorizontalAlignment="Left" Cursor="SizeWE"/>
+            </Grid>
           </Border>
           <l:PhotoGrid x:Name="Photos"/>
           <ScrollBar x:Name="Bar" Grid.Column="1" Panel.ZIndex="1"/>
@@ -141,7 +149,10 @@
         </StackPanel>
       </Border>
       <Border x:Name="Info" Grid.Column="1" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,72,22,20"/></ScrollViewer>
+        <Grid>
+          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,72,22,20"/></ScrollViewer>
+          <Thumb x:Name="InfoEdge" Style="{StaticResource EdgeThumb}" Width="10" Margin="-2,0,0,0" HorizontalAlignment="Left" Cursor="SizeWE"/>
+        </Grid>
       </Border>
       <!-- 上の帯は一覧と同じ高さ・同じ並びにして、行き来してもボタンの位置が変わらないようにする -->
       <Grid x:Name="Chrome" Grid.ColumnSpan="2">

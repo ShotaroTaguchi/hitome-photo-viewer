@@ -32,7 +32,7 @@ sealed class PhotoGrid : FrameworkElement
     double[] _x = [], _w = [];
     IReadOnlyList<PhotoGroup> _groups = [];
     double _offset, _target, _rowHeight = 200, _line = 4, _viewH, _drawn = 200;
-    bool _animating, _redrawQueued, _tile, _fitted, _wall, _byKey;
+    bool _animating, _redrawQueued, _tile, _fitted, _wall, _picked;
     Mark? _mark;
     Point _markPoint;
     TimeSpan _lastFrame;
@@ -55,6 +55,7 @@ sealed class PhotoGrid : FrameworkElement
         ClipToBounds = true;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
         Exifs.Loaded += () => Dispatcher.BeginInvoke(QueueRedraw);
+        IsVisibleChanged += (_, _) => _pressed = -1; // 1枚表示から戻る操作を、ダブルクリックの1回目に数えない
     }
 
     double Inner => Math.Max(100, ActualWidth - PadX * 2);
@@ -108,11 +109,11 @@ sealed class PhotoGrid : FrameworkElement
         set { if (value != _exif) { _exif = value; InvalidateVisual(); } }
     }
 
-    /// <summary>写真だけを見せる全画面。選択の枠は、キーで選んでいるときだけ出す。</summary>
+    /// <summary>写真だけを見せる全画面。選択の枠は、キーかクリックで選んだときだけ出す。</summary>
     public bool Wall
     {
         get => _wall;
-        set { _wall = value; _byKey = false; InvalidateVisual(); Pointed?.Invoke(); }
+        set { _wall = value; _picked = false; InvalidateVisual(); Pointed?.Invoke(); }
     }
 
     /// <summary>正方形に切り抜いて敷き詰める。</summary>
@@ -128,8 +129,8 @@ sealed class PhotoGrid : FrameworkElement
         set { _current = value; InvalidateVisual(); Pointed?.Invoke(); }
     }
 
-    /// <summary>青い枠の付いている写真。全画面では、キーで選んだときだけ枠を出す。</summary>
-    public int Ringed => _wall && !_byKey ? -1 : _current;
+    /// <summary>青い枠の付いている写真。全画面では、キーかクリックで選んだときだけ枠を出す。</summary>
+    public int Ringed => _wall && !_picked ? -1 : _current;
     /// <summary>マウスを乗せている写真。</summary>
     public int Hovered => _hover;
     /// <summary>マウスを乗せている写真か、青い枠の写真が変わった。</summary>
@@ -511,19 +512,30 @@ sealed class PhotoGrid : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e) => Hover(HitTest(e.GetPosition(this)));
     protected override void OnMouseLeave(MouseEventArgs e) => Hover(-1);
 
+    int _pressed = -1;
+    bool _twice;
+    /// <summary>1回押すと選び、同じ写真をもう1回押して放すと開く。</summary>
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        Focus();
+        int h = HitTest(e.GetPosition(this));
+        _twice = e.ClickCount == 2 && h >= 0 && h == _pressed;
+        _pressed = h;
+        if (h >= 0) Pick(h);
+    }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        int h = HitTest(e.GetPosition(this));
-        if (h >= 0 && h == _pressed) { Current = h; Opened?.Invoke(h); }
-        _pressed = -1;
+        bool open = _twice && HitTest(e.GetPosition(this)) == _pressed;
+        _twice = false;
+        if (open) Opened?.Invoke(_pressed);
     }
-    int _pressed = -1;
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { Focus(); _pressed = HitTest(e.GetPosition(this)); }
     protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
     {
         Focus();
         if (HitTest(e.GetPosition(this)) is >= 0 and var h) Current = h;
     }
+
+    void Pick(int i) { _picked = true; Current = i; }
 
     public bool HandleKey(Key k)
     {
@@ -539,8 +551,16 @@ sealed class PhotoGrid : FrameworkElement
             default: return false;
         }
         int next;
-        if (_current < 0) next = FirstVisible is { } f ? IndexOf(f.Path) : 0;
-        else if (k == Key.Left) next = Math.Max(0, _current - 1);
+        if (Ringed < 0)
+        {
+            // 枠が見えていなければ、全体が映っている写真の左上から始める。映っているものを選ぶだけなので、一覧は動かさない
+            int whole = _rows.FindIndex(r => r.Y >= _target - 0.5 && r.Y + r.H <= _target + ActualHeight + 0.5);
+            next = _rows[whole >= 0 ? whole : Math.Min(FirstRow(_target + 8), _rows.Count - 1)].Start;
+            Pick(next);
+            if (whole < 0) EnsureVisible(next, false);
+            return true;
+        }
+        if (k == Key.Left) next = Math.Max(0, _current - 1);
         else if (k == Key.Right) next = Math.Min(Items.Count - 1, _current + 1);
         else
         {
@@ -549,8 +569,7 @@ sealed class PhotoGrid : FrameworkElement
             double cx = _x[_current] + _w[_current] / 2;
             next = Enumerable.Range(_rows[ri].Start, _rows[ri].Count).MinBy(i => Math.Abs(_x[i] + _w[i] / 2 - cx));
         }
-        _byKey = true;
-        Current = next;
+        Pick(next);
         EnsureVisible(next, false);
         return true;
     }

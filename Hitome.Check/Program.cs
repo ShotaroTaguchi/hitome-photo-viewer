@@ -66,6 +66,8 @@ static class Program
         else if (part == "fast") Fast(args[0]);
         else if (part == "checks") Checks(photos);
         else if (part == "trash") Trash(photos);
+        else if (part == "pick") Pick(photos);
+        else if (part == "edge") Edge(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -525,6 +527,244 @@ static class Program
         w.Close();
     }
 
+    /// <summary>マウスのボタンを、実際の入力と同じ経路で押して放す。続けて呼ぶと、ダブルクリックになる。</summary>
+    static void Tap(MainWindow w, Point p)
+    {
+        void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
+        SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40); Hold(false); SendMouse(w, p.X, p.Y, 0x80);
+    }
+
+    /// <summary>クリックで選び、ダブルクリックで開く。枠がないときの矢印キーは、全体が映っている左上の写真から始める。</summary>
+    static void Pick(string root)
+    {
+        Console.WriteLine("-- 写真を選ぶ");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); Pump(300); w.UpdateLayout();
+        var g = w.Photos;
+        // 画面を細かく調べて、映っている写真と、上下の端で切れている写真を見分ける
+        (int[] Seen, int[] Cut) Look()
+        {
+            var seen = new HashSet<int>(); var cut = new HashSet<int>();
+            for (double x = 1; x < g.ActualWidth; x += 6)
+            {
+                for (double y = 0.6; y < g.ActualHeight; y += 4) seen.Add(g.HitTest(new(x, y)));
+                foreach (double y in new[] { 0.6, g.ActualHeight - 0.6 }) cut.Add(g.HitTest(new(x, y)));
+            }
+            seen.Remove(-1); cut.Remove(-1);
+            return ([.. seen.Order()], [.. cut]);
+        }
+        Point On(int i)
+        {
+            for (double y = 2; y < g.ActualHeight; y += 8)
+                for (double x = 2; x < g.ActualWidth; x += 8)
+                    if (g.HitTest(new(x, y)) == i && g.HitTest(new(x + 20, y + 20)) == i) return g.TranslatePoint(new(x + 10, y + 10), w);
+            throw new Exception($"{i} が映っていない");
+        }
+
+        g.ScrollTo(0, false); w.UpdateLayout();
+        Tap(w, On(2)); Pump(100);
+        Check("クリックでは選ぶだけで、開かない", g.Current == 2 && g.Ringed == 2 && !w.ViewerOpen && g.Offset == 0, $"{g.Current} {w.ViewerOpen}");
+        Shot(w, "100-picked"); Pump(300);
+        Tap(w, On(2)); Pump(700); Tap(w, On(2)); Pump(100);
+        Check("間を空けた2回のクリックでは開かない", g.Current == 2 && !w.ViewerOpen);
+        Pump(700); Tap(w, On(1)); Tap(w, On(4)); Pump(100);
+        Check("別の写真を続けて押しても開かず、あとの写真を選ぶ", g.Current == 4 && !w.ViewerOpen, $"{g.Current}");
+        Pump(700); var at = On(3); Tap(w, at); Tap(w, at); Pump(50);
+        bool opened = w.ViewerOpen && g.Current == 3; Tap(w, at); Until(() => w.View.ScreenReady); Pump(300);
+        Check("ダブルクリックで開き、続けて押しても拡大しない", opened && w.ViewerOpen && w.View.IsFit, $"{opened} {w.View.IsFit}");
+        w.CloseViewer(); Pump(100);
+        Check("戻ると、見ていた写真に枠", g.Ringed == 3);
+        Pump(700); Tap(w, On(5)); Key(w, System.Windows.Input.Key.Enter); Pump(100);
+        Check("クリックで選んでEnterで開く", w.ViewerOpen && g.Current == 5);
+        w.CloseViewer(); Pump(100);
+        Key(w, System.Windows.Input.Key.Right);
+        Check("枠があるときは、そこから動く", g.Current == 6, $"{g.Current}");
+
+        void First(string name)
+        {
+            foreach (var k in new[] { System.Windows.Input.Key.Right, System.Windows.Input.Key.Down, System.Windows.Input.Key.Left, System.Windows.Input.Key.Up })
+            {
+                g.Current = -1; g.ScrollTo(g.MaxOffset * 0.37 + 23, false); w.UpdateLayout();
+                double off = g.Offset; var (seen, cut) = Look(); int want = seen.Except(cut).Min();
+                Key(w, k); int got = g.Ringed; bool still = g.Offset == off;
+                if (k == System.Windows.Input.Key.Right) { Shot(w, "101-first-" + name); Key(w, k); }
+                Check($"{name}: {k}で、全体が映っている左上の写真から", got == want && cut.Length > 0 && seen.Min() < want && still && (k != System.Windows.Input.Key.Right || g.Current == want + 1), $"{got} / {want}、映っている先頭 {seen.Min()}");
+            }
+        }
+        First("通常");
+        g.Current = -1; g.ScrollTo(0, false); Key(w, System.Windows.Input.Key.Down);
+        Check("先頭では、最初の写真から", g.Ringed == 0 && g.Offset == 0);
+        w.ToggleTile(); Pump(200); w.UpdateLayout(); First("タイル");
+
+        // 全画面では、前に選んだ写真の枠を隠している
+        w.ToggleFull(); Pump(400); g.Current = 1; g.ScrollTo(g.MaxOffset * 0.5 + 11, false); w.UpdateLayout();
+        bool hidden = g.Ringed < 0; var (all, edge) = Look(); int from = all.Except(edge).Min();
+        Key(w, System.Windows.Input.Key.Left);
+        Check("全画面でも、枠が見えていなければ左上から", hidden && g.Ringed == from, $"{hidden} {g.Ringed} / {from}");
+        Key(w, System.Windows.Input.Key.Escape); Pump(700);
+        int other = all.Except(edge).ElementAt(2); Tap(w, On(other)); Pump(100);
+        Check("全画面でも、クリックで枠が付く", g.Ringed == other && !w.ViewerOpen && w.CoverOn);
+        w.ToggleFull(); Pump(300); w.ToggleTile(); Pump(200);
+
+        // 1枚も全体が映っていないとき
+        w.Height = 480; Pump(300); g.RowHeight = 5000; w.UpdateLayout(); g.Current = -1;
+        double to = 0; (int[] Seen, int[] Cut) half = ([], []);
+        for (double y = g.MaxOffset * 0.3; y < g.MaxOffset * 0.8; y += 40) { g.ScrollTo(y, false); half = Look(); if (half.Seen.Length > 0 && !half.Seen.Except(half.Cut).Any()) { to = y; break; } }
+        Key(w, System.Windows.Input.Key.Right); w.UpdateLayout(); int big = g.Ringed; var after = Look();
+        Check("どれも切れているときは、映っている先頭を全体が見える位置へ", to > 0 && half.Seen.Contains(big) && after.Seen.Contains(big) && !after.Cut.Contains(big), $"{to:0} {big} [{string.Join(",", half.Seen)}]");
+        w.Close();
+    }
+
+    /// <summary>フォルダ一覧の右端をドラッグして、幅を変える。</summary>
+    static void Edge(string root)
+    {
+        Console.WriteLine("-- フォルダ一覧の幅");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); w.UpdateLayout();
+        const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
+        // つかんだまま順に動かし、そのたびの幅を返す。裏のデスクトップでの捕捉は、並び替えの確認と同じやり方
+        double[] Drag(params double[] by) => DragOn(w.SideEdge, w.Side, by);
+        double[] DragOn(FrameworkElement edge, FrameworkElement pane, params double[] by)
+        {
+            Pump(550); w.UpdateLayout();
+            var source = PresentationSource.FromVisual(w)!;
+            var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
+            var p = edge.TranslatePoint(new(4, pane == w.Side ? 120 : 300), w);
+            mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
+            SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
+            var widths = by.Select(d => { SendMouse(w, p.X + d, p.Y); Pump(60); w.UpdateLayout(); if (pane != w.Side) Shot(w, pane == w.Info ? "111-info-view" : "110-info-list"); return pane.ActualWidth; }).ToArray();
+            Hold(false); SendMouse(w, p.X + by[^1], p.Y, 0x80); Pump(60);
+            return widths;
+        }
+        bool Near(double a, double b) => Math.Abs(a - b) < 1.5;
+        string Say(double[] x) => string.Join(" → ", x.Select(v => $"{v:0}"));
+
+        double photos = w.Photos.ActualWidth;
+        Check("はじめの幅は今までと同じ", w.Side.ActualWidth == 280);
+        var a = Drag(20, 40);
+        Check("右へ引くと広がり、写真はその分狭くなる", Near(a[0], 300) && Near(a[1], 320) && Near(w.Photos.ActualWidth, photos - 40), Say(a));
+        a = Drag(400, 10);
+        Check("窓の1/4で止まり、戻すとカーソルに付いてくる", Near(a[0], w.ActualWidth / 4) && Near(a[1], 330), $"{Say(a)} / 窓 {w.ActualWidth:0}");
+        a = Drag(-400);
+        Check("狭めすぎない", Near(a[0], 200), Say(a));
+        Shot(w, "102-side-narrow");
+        Drag(400); Shot(w, "103-side-wide");
+
+        w.Width = 900; Pump(300); w.UpdateLayout(); double small = w.Side.ActualWidth;
+        w.Width = 1360; Pump(300); w.UpdateLayout();
+        Check("窓を狭めるとはじめの幅まで縮み、広げると戻る", Near(small, 280) && Near(w.Side.ActualWidth, 340), $"{small:0} → {w.Side.ActualWidth:0}");
+
+        w.OpenViewer(2); Until(() => w.View.ScreenReady); w.Sidebar_Click(null, null); Pump(200); w.UpdateLayout();
+        a = Drag(-60); Pump(300);
+        Check("1枚表示で固定したときも変えられ、写真が重ならない", Near(a[0], 280) && w.Viewer.Margin.Left == w.Side.Width && Near(w.View.TranslatePoint(new(0, 0), w).X, 280) && w.View.IsFit, $"{Say(a)} / 余白 {w.Viewer.Margin.Left:0} / 写真 {w.View.ActualWidth:0}");
+        w.Sidebar_Click(null, null); w.CloseViewer(); Pump(200); w.UpdateLayout();
+        Check("一覧に戻っても同じ幅", Near(w.Side.ActualWidth, 280) && Near(w.Photos.ActualWidth, photos), $"{w.Side.ActualWidth:0} {w.Photos.ActualWidth:0} / {photos:0}");
+
+        w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout(); double whole = w.Photos.ActualWidth;
+        MoveMouse(w, 0, 400); Pump(400);
+        a = Drag(20, 30); bool kept = w.SideShown;
+        Check("重ねて出しているときも変えられ、写真の並びは変わらない", Near(a[1], 310) && kept && w.Photos.ActualWidth == whole, $"{Say(a)} {kept}");
+        MoveMouse(w, 700, 400); Pump(900);
+        Check("離れると隠れる", !w.SideShown && !w.Side.IsVisible);
+        w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
+
+        // スクロールバーは上下、その外側の境目は幅。見た目もつかむ場所も分ける
+        T? Part<T>(DependencyObject o) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) { var c = VisualTreeHelper.GetChild(o, i); if ((c as T ?? Part<T>(c)) is { } hit) return hit; }
+            return null;
+        }
+        var scroll = Part<ScrollViewer>(w.FolderList)!;
+        var bar = (System.Windows.Controls.Primitives.ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
+        var track = (System.Windows.Controls.Primitives.Track)bar.Template.FindName("PART_Track", bar);
+        Check("収まっているときは、つまみを出さない", bar.IsVisible && !track.Thumb.IsVisible && scroll.ScrollableHeight == 0);
+        Shot(w, "104-edge");
+        w.SetTheme(ThemeChoice.Light); Shot(w, "105-edge-light"); w.SetTheme(ThemeChoice.Dark);
+        w.ToggleTile(); Shot(w, "106-edge-tile"); w.ToggleTile();
+        double before = Row0().ActualWidth;
+        FrameworkElement Row0() => (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromIndex(0);
+        while (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Children.Count > 0 && !r.Expanded && r.Path != null) is { } shut) w.Toggle(shut);
+        w.Height = 480; Pump(300); w.UpdateLayout();
+        Check("収まらなくなってもつまみが出るだけで、行の幅は変わらない", track.Thumb.IsVisible && scroll.ScrollableHeight > 50 && Row0().ActualWidth == before, $"{before} {scroll.ScrollableHeight:0}");
+        var photoTrack = (System.Windows.Controls.Primitives.Track)w.Bar.Template.FindName("PART_Track", w.Bar);
+        double few = track.Thumb.ActualHeight, many = photoTrack.Thumb.ActualHeight;
+        w.Height = 700; Pump(300); w.UpdateLayout(); // 少しだけはみ出す高さ。前は、ここでつまみがとても長くなった
+        Check("つまみの長さは、量や窓の高さで変わらず、左右で同じ", track.Thumb.IsVisible && few == 76 && many == 76 && track.Thumb.ActualHeight == 76, $"{few} {many} {track.Thumb.ActualHeight} / はみ出し {scroll.ScrollableHeight:0}");
+        Shot(w, "109-edge-long");
+        scroll.ScrollToBottom(); Pump(80); w.UpdateLayout();
+        Check("いちばん下まで送ると、つまみも下の端に着く", Near(track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y, track.ActualHeight), $"{track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y:0.0} / {track.ActualHeight:0.0}");
+        scroll.ScrollToTop(); w.Height = 480; Pump(300); w.UpdateLayout();
+        // 使ったあとは消え、動かしている間と、カーソルを合わせている間は出たまま
+        void Away() { SendMouse(w, w.ActualWidth / 2, w.ActualHeight / 2); Pump(30); }
+        Away(); bool gone = Until(() => bar.Opacity == 0 && w.Bar.Opacity == 0, 4000);
+        double rowBefore = Row0().ActualWidth;
+        scroll.ScrollToVerticalOffset(30); Pump(60); bool shown = bar.Opacity == 1, apart = w.Bar.Opacity == 0;
+        var waited = Stopwatch.StartNew(); bool faded = Until(() => bar.Opacity == 0, 6000);
+        Check("スクロールバーは、動かすと出て、少しすると消える", gone && shown && apart && faded && waited.ElapsedMilliseconds > 700 && Row0().ActualWidth == rowBefore, $"{gone} {shown} {apart} {waited.ElapsedMilliseconds}ms");
+        w.Photos.ScrollTo(200, false); Pump(60); bool photosShown = w.Bar.Opacity == 1;
+        Check("写真のスクロールバーも同じ", photosShown && Until(() => w.Bar.Opacity == 0, 6000)); w.Photos.ScrollTo(0, false);
+        var overBar = bar.TranslatePoint(new(bar.ActualWidth / 2, bar.ActualHeight - 10), w);
+        SendMouse(w, overBar.X, overBar.Y); Pump(1800); bool stays = bar.Opacity == 1;
+        Away(); Check("カーソルを合わせている間は消えず、離れると消える", stays && Until(() => bar.Opacity == 0, 6000), $"{stays}");
+        scroll.ScrollToTop(); Pump(50);
+        double barEnd = bar.TranslatePoint(new(bar.ActualWidth, 0), w).X, edgeStart = w.SideEdge.TranslatePoint(new(0, 0), w).X;
+        // つかむ位置から上下左右へ動かす
+        void Pull(FrameworkElement what, Point at, double dx, double dy)
+        {
+            Pump(550); w.UpdateLayout();
+            var source = PresentationSource.FromVisual(w)!;
+            var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
+            var p = what.TranslatePoint(at, w);
+            mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
+            SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
+            SendMouse(w, p.X + dx, p.Y + dy); Pump(60); w.UpdateLayout();
+            if (what == w.SideEdge) Shot(w, "108-edge-drag"); else Shot(w, "107-edge-scroll");
+            Hold(false); SendMouse(w, p.X + dx, p.Y + dy, 0x80); Pump(60); w.UpdateLayout();
+        }
+        double wide0 = w.Side.ActualWidth;
+        // マウスは画面の点ごとに動くので、つまみの左右の端まで1点ずつ当たりを見る
+        double dpi = VisualTreeHelper.GetDpi(w).DpiScaleX; var thumbAt = track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight / 2), w);
+        int firstDot = (int)Math.Ceiling(thumbAt.X * dpi - 0.01), lastDot = (int)Math.Floor((thumbAt.X + track.Thumb.ActualWidth) * dpi - 0.01);
+        var missed = Enumerable.Range(firstDot, lastDot - firstDot + 1).Where(d => w.InputHitTest(new(d / dpi, thumbAt.Y)) is not DependencyObject hit || !track.Thumb.IsAncestorOf(hit)).ToArray();
+        Check("つまみは端の1点を除いて、どこでもつかめる", missed.All(d => d == firstDot || d == lastDot) && missed.Length <= 1, $"{firstDot}〜{lastDot} 外れ [{string.Join(' ', missed)}]");
+        foreach (double x in new[] { 2 / dpi, track.Thumb.ActualWidth / 2, track.Thumb.ActualWidth - 1 / dpi })
+        {
+            scroll.ScrollToTop(); Pump(50);
+            Pull(track.Thumb, new(x, track.Thumb.ActualHeight / 2), 4, 40);
+            Check($"つまみの左から{x:0.#}の所をつかむと上下に動き、幅は変わらない", scroll.VerticalOffset > 20 && w.Side.ActualWidth == wide0, $"{scroll.VerticalOffset:0} {w.Side.ActualWidth:0}");
+        }
+        double off = scroll.VerticalOffset;
+        Pull(w.SideEdge, new(0.5, track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight / 2), w.SideEdge).Y), -20, 30);
+        Check("つまみのすぐ外側の境目をつかむと幅が変わり、上下には動かない", barEnd <= edgeStart + 0.01 && Near(w.Side.ActualWidth, wide0 - 20) && scroll.VerticalOffset == off, $"{barEnd:0.0} / {edgeStart:0.0} {w.Side.ActualWidth:0} {scroll.VerticalOffset:0}");
+        Drag(20);
+        w.Height = 860; w.Close();
+        var saved = Settings.Load().SideWidth;
+        w = Open(); w.UpdateLayout();
+        Check("次に開いたときも同じ幅", Near(saved, 310) && Near(w.Side.ActualWidth, 310), $"{saved:0} {w.Side.ActualWidth:0}");
+
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); w.ToggleInfo(); Pump(300); w.UpdateLayout(); photos = w.Photos.ActualWidth;
+        double first = w.ListInfo.IsVisible ? w.ListInfo.ActualWidth : 0;
+        a = DragOn(w.ListInfoEdge, w.ListInfo, -20, -40);
+        Check("情報パネルも、左へ引くと広がり、写真はその分狭くなる", Near(first, 290) && Near(a[0], 310) && Near(a[1], 330) && Near(w.Photos.ActualWidth, photos - 40), $"{first:0.00} → {Say(a)} / 写真 {photos:0.00} → {w.Photos.ActualWidth:0.00}");
+        a = DragOn(w.ListInfoEdge, w.ListInfo, -400, -5);
+        Check("情報パネルも窓の1/4で止まり、戻すとカーソルに付いてくる", Near(a[0], w.ActualWidth / 4) && Near(a[1], 335), Say(a));
+        var barSide = w.Bar.TranslatePoint(new(w.Bar.ActualWidth - 1, w.Bar.ActualHeight / 2), w);
+        Check("情報パネルの境目は、写真のスクロールバーに重ならない", w.InputHitTest(barSide) is DependencyObject onBar && w.Bar.IsAncestorOf(onBar));
+        a = DragOn(w.ListInfoEdge, w.ListInfo, 400);
+        Check("情報パネルも狭めすぎない", Near(a[0], 220), Say(a));
+        w.OpenViewer(2); Until(() => w.View.ScreenReady); Pump(200); w.UpdateLayout(); bool alike = w.Info.ActualWidth == w.ListInfo.Width;
+        a = DragOn(w.InfoEdge, w.Info, -60); Pump(300); w.UpdateLayout();
+        double next = w.NextBtn.TranslatePoint(new(w.NextBtn.ActualWidth, 0), w).X, photoEnd = w.View.TranslatePoint(new(w.View.ActualWidth, 0), w).X;
+        Check("1枚表示でも同じ幅で出て、変えられる。写真と矢印も合わせて動く", alike && Near(a[0], 280) && w.View.IsFit && w.ViewerOpen && Near(next, photoEnd - 12), $"{alike} {Say(a)} {next:0} / {photoEnd:0}");
+        w.CloseViewer(); Pump(200); w.UpdateLayout(); bool listToo = Near(w.ListInfo.ActualWidth, 280);
+        w.Close(); saved = Settings.Load().InfoWidth;
+        w = Open(); Pump(300); w.UpdateLayout();
+        Check("情報パネルの幅も、次に開いたときに残る", listToo && Near(saved, 280) && Near(w.ListInfo.ActualWidth, 280), $"{listToo} {saved:0} {w.ListInfo.ActualWidth:0}");
+        w.Close();
+    }
     /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>
     static void Rename(string photos)
     {
@@ -996,8 +1236,8 @@ static class Program
             double wide = w.Photos.ActualWidth;
             MoveMouse(w, 300, 300); MoveMouse(w, 2, 300); MoveMouse(w, 300, 300); Pump(250);
             Check(at + "通り過ぎただけでは出ない", !w.SideShown);
-            MoveMouse(w, 2, 300); Pump(400);
-            Check(at + "左端に当てると出る", w.SideShown && w.SideShift.X == 0 && w.Photos.ActualWidth == wide, $"写真の幅 {w.Photos.ActualWidth:0}");
+            MoveMouse(w, 2, 300); bool slid = Until(() => w.SideShown && w.SideShift.X == 0, 3000); // 混んでいると、滑り出しもゆっくりになる
+            Check(at + "左端に当てると出る", slid && w.Photos.ActualWidth == wide, $"写真の幅 {w.Photos.ActualWidth:0}");
             Shot(w, full ? "41-side-full" : "40-side");
             MoveMouse(w, 200, 200); Pump(900);
             Check(at + "一覧の上にいる間は残る", w.SideShown);
@@ -1756,8 +1996,10 @@ static class Program
         double wide = w.View.ImageWidth;
         Until(() => w.View.FullReady); Pump(100);
         Check("寸法が分からなくても、原寸に替わるときに跳ばない", w.View.FullReady && Math.Abs(w.View.ImageWidth / wide - 1) < 0.01, $"{wide:0} → {w.View.ImageWidth:0}");
-        w.View.Fit(); Pump(900);
-        Check("全体表示に戻すと元の大きさ", Math.Abs(w.View.VisibleRect.Width / fit.Width - 1) < 0.01, $"{fit.Width:0} → {w.View.VisibleRect.Width:0}");
+        // 画面の更新が遅いと動きもゆっくり進むので、時間で区切らず、終わるまで待つ
+        var moving = typeof(PhotoView).GetField("_animating", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        w.View.Fit(); bool settled = Until(() => !(bool)moving.GetValue(w.View)!, 10000);
+        Check("全体表示に戻すと元の大きさ", settled && Math.Abs(w.View.VisibleRect.Width / fit.Width - 1) < 0.01, $"{fit.Width:0} → {w.View.VisibleRect.Width:0}");
         w.CloseViewer();
 
         w.Search.Text = "b2.jpg"; Pump(400);
