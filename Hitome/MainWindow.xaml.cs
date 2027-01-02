@@ -801,7 +801,7 @@ public partial class MainWindow : Window
     {
         var to = lend ? (Grid)Content : Browser;
         if (Side.Parent == to) return;
-        Browser.ColumnDefinitions[0].MinWidth = lend && ListSideDocked ? Side.Width : 0;
+        Browser.ColumnDefinitions[0].MinWidth = lend && _s.Sidebar ? Side.Width : 0;
         ((Grid)Side.Parent).Children.Remove(Side);
         to.Children.Add(Side);
         if (lend) Side.BorderThickness = new(0, 0, 1, 0);
@@ -1010,7 +1010,7 @@ public partial class MainWindow : Window
         ShowAt(i);
         LayoutSide();
         LayoutView();
-        if (!_hinted) Toast(("Esc", "一覧へ"), ("ホイール", "前後へ"), ("Ctrl+ホイール", "拡大"), ("上端", "メニュー"), ("左端", "フォルダ"));
+        if (!_hinted) Toast([("Esc", "一覧へ"), ("ホイール", "前後へ"), ("Ctrl+ホイール", "拡大"), .. EdgeHints()]);
         _hinted = true;
     }
     bool _hinted;
@@ -1267,10 +1267,10 @@ public partial class MainWindow : Window
         TopBar.SetResourceReference(BackgroundProperty, docked ? "Bg" : "Float");
         TopBar.BorderThickness = new(0, 0, 0, docked ? 0 : 1);
         TopBar.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (b, on) in new[] { (BarPinBtn, docked), (ViewPinBtn, ViewDocked) })
+        foreach (var b in new[] { BarPinBtn, ViewPinBtn })
         {
-            b.Content = on ? "\uE77A" : "\uE718";
-            b.ToolTip = on ? "固定を解除。上端にマウスを当てると表示されます" : "バーを固定";
+            b.Content = docked ? "\uE77A" : "\uE718";
+            b.ToolTip = docked ? "固定を解除。上端にマウスを当てると表示されます" : "バーを固定";
         }
     }
     readonly DispatcherTimer _barTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -1318,7 +1318,7 @@ public partial class MainWindow : Window
     /// <summary>1枚表示で、固定していない上のバーを上端から引き出す(しまう)。</summary>
     void ShowViewBar(bool on, bool animate)
     {
-        if (ViewDocked || on == _viewBar) return;
+        if (BarDocked || on == _viewBar) return;
         _viewBar = on;
         if (on) { ViewBar.Visibility = Visibility.Visible; HideToast(null, EventArgs.Empty); _barTimer.Start(); }
         else
@@ -1326,7 +1326,7 @@ public partial class MainWindow : Window
             _barTimer.Stop();
             if (ViewBar.IsKeyboardFocusWithin) View.Focus();
         }
-        if (animate) Slide(ViewShift, System.Windows.Media.TranslateTransform.YProperty, on, -58, () => { if (!_viewBar && !ViewDocked) ViewBar.Visibility = Visibility.Collapsed; });
+        if (animate) Slide(ViewShift, System.Windows.Media.TranslateTransform.YProperty, on, -58, () => { if (!_viewBar && !BarDocked) ViewBar.Visibility = Visibility.Collapsed; });
     }
 
     void LayoutView()
@@ -1335,7 +1335,7 @@ public partial class MainWindow : Window
         _viewBar = false;
         _barTimer.Stop();
         ViewShift.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, null);
-        bool docked = ViewDocked;
+        bool docked = BarDocked;
         ViewBar.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
         ViewBar.SetResourceReference(BackgroundProperty, docked ? "Bg" : "Float");
         ViewBar.BorderThickness = new(0, 0, 0, docked ? 0 : 1);
@@ -1396,10 +1396,10 @@ public partial class MainWindow : Window
         _screen.Toggling = LayoutFull;
         _screen.Set(on, cover);
         if (!hint) HideToast(null, EventArgs.Empty);
-        else if (ViewerOpen) { _hinted = true; Toast(("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("I", "情報パネル"), ("Esc", _coverInViewer ? "全画面を終了" : "一覧に戻る")); }
+        else if (ViewerOpen) { _hinted = true; Toast([.. EdgeHints(), ("E", "Exif"), ("I", "情報パネル"), ("Esc", _coverInViewer ? "全画面を終了" : "一覧に戻る")]); }
         else
         {
-            (string?, string)[] keys = [("上端", "メニュー"), ("左端", "フォルダ"), ("E", "Exif"), ("I", "情報パネル"), ("Ctrl+ホイール", "大きさ")];
+            (string?, string)[] keys = [.. EdgeHints(), ("E", "Exif"), ("I", "情報パネル"), ("Ctrl+ホイール", "大きさ")];
             Toast(cover ? [.. keys, ("Esc", "全画面を終了")] : keys); // 広げただけの窓は、Escでは縮まない
         }
     }

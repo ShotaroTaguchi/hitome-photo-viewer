@@ -11,16 +11,10 @@ public sealed class Settings
     public SortMode Sort { get; set; } = SortMode.Newest;
     public GroupMode Group { get; set; } = GroupMode.Month;
     public double RowHeight { get; set; } = 200;
-    /// <summary>フォルダ一覧と上のバーの固定。窓、最大化、全画面で別々に覚える。上のバーは、一覧と1枚表示で共通。</summary>
+    /// <summary>フォルダ一覧と上のバーの固定。フォルダ一覧だけは、1枚表示で別に覚える。</summary>
     public bool Sidebar { get; set; } = true;
-    public bool SidebarMax { get; set; }
-    public bool SidebarFull { get; set; }
     public bool ViewSidebar { get; set; }
-    public bool ViewSidebarMax { get; set; }
-    public bool ViewSidebarFull { get; set; }
     public bool TopBarPinned { get; set; }
-    public bool TopBarPinnedMax { get; set; }
-    public bool TopBarPinnedFull { get; set; }
     public bool ShowInfo { get; set; }
     /// <summary>写真に重ねる撮影情報。</summary>
     public bool ShowExif { get; set; } = true;

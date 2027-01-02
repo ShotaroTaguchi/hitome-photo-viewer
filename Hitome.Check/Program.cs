@@ -235,9 +235,11 @@ static class Program
         // タイル
         w.ToggleTile();
         Shot(w, "8-tile");
+        w.Sidebar_Click(null, null);
         Key(w, System.Windows.Input.Key.F11);
         Pump(300);
         Check("全画面タイルは写真だけ", FillsScreen(w) && w.Photos.ActualWidth == w.ActualWidth && w.Photos.ActualHeight == w.ActualHeight);
+        w.Sidebar_Click(null, null);
         w.OpenViewer(3);
         Key(w, System.Windows.Input.Key.Escape);
         Check("1枚表示からタイルの全画面へ戻る", !w.ViewerOpen && w.FullOn);
@@ -447,7 +449,7 @@ static class Program
         var w = Open();
         w.AddRoots([root]);
         Until(() => !w.Busy, 60000);
-        w.ToggleTile(); w.ToggleFull(); Pump(400);
+        w.ToggleTile(); w.Sidebar_Click(null, null); w.ToggleFull(); Pump(400);
         SendMouse(w, 600, 400); Pump(50);
         SendMouse(w, 600, 0); Pump(50);
         Check("上端の入力でメニューが出る", w.BarShown);
@@ -875,7 +877,7 @@ static class Program
         w.Close();
     }
 
-    /// <summary>上のバーとフォルダ一覧のピンは、いつも出ていて、押せばその場で効く。窓、最大化、全画面で別々に覚える。</summary>
+    /// <summary>上のバーとフォルダ一覧のピンは、いつも出ていて、押せばその場で効く。窓、最大化、全画面で共通。</summary>
     static void Pins(string root)
     {
         Console.WriteLine("-- ピン");
@@ -899,7 +901,7 @@ static class Program
         {
             string n = names[at] + ": ";
             Go(at); Away();
-            Check(n + "はじめは、上のバーは固定なし", !w.TopBar.IsVisible && ListSide() == (at == 0));
+            Check(n + "はじめは、フォルダ一覧だけ固定", !w.TopBar.IsVisible && ListSide());
             Top();
             bool seen = w.BarPinBtn.IsVisible; Press(w.BarPinBtn); Away();
             Check(n + "一覧で、上のバーのピンが出ていて、固定できる", seen && ListBar());
@@ -908,10 +910,11 @@ static class Program
                 Shot(w, "95-pin-bar-" + at);
                 double corner = w.WinBtns.TranslatePoint(new(w.WinBtns.ActualWidth, 0), w).X;
                 Check(n + "窓のボタンは、右上の角のまま", Math.Abs(corner - w.ActualWidth) < 1 && X(w.BarPinBtn) < X(w.WinBtns), $"{corner:0}/{w.ActualWidth:0}");
-                Edge();
-                seen = w.PinBtn.IsVisible; Press(w.PinBtn); Away();
-                Check(n + "一覧で、フォルダ一覧のピンが出ていて、固定できる", seen && ListSide());
             }
+            Press(w.PinBtn); Away();
+            bool gone = !w.Side.IsVisible; Edge();
+            seen = w.PinBtn.IsVisible; Press(w.PinBtn); Away();
+            Check(n + "一覧で、フォルダ一覧の固定を外して、また固定できる", gone && seen && ListSide());
             w.Photos.EnsureVisible(5, false); // 戻るときは見ていた写真まで動くので、先に見える位置へ
             double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
             w.OpenViewer(5); Until(() => w.View.ScreenReady); Away();
@@ -931,24 +934,28 @@ static class Program
             Check(n + "1枚表示: 固定したまま前後へ進める", ViewSide() && w.ViewName.Text == photo);
             w.CloseViewer(); Away();
             Check(n + "一覧に戻っても、並びと固定はそのまま", ListSide() && ListBar() && w.Photos.ActualWidth == grid && w.Photos.Offset == offset, $"{grid:0}/{w.Photos.ActualWidth:0} {offset:0}/{w.Photos.Offset:0}");
-            // 外して、次の画面には影響しないことを確かめてから、もう一度付ける
             Press(w.BarPinBtn);
             bool held = w.BarShown; Away();
             Check(n + "外すと、離れるまで見せてから隠れる", held && !w.TopBar.IsVisible);
-            Top(); Press(w.BarPinBtn);
+            w.OpenViewer(5); CtrlB(); w.CloseViewer(); Away(); // 次の画面を、はじめの状態から確かめる
         }
-        Go(1); Away(); Edge();
-        if (!ListSide()) Check("最大化に戻しても、フォルダ一覧の固定を覚えている", false); else { Press(w.PinBtn); Away(); Check("最大化だけ外せる", !w.Side.IsVisible); }
-        Go(2); bool full = ListSide() && ListBar(); Go(0);
-        Check("窓と全画面の固定は、そのまま", full && ListSide() && ListBar());
 
-        // 1枚表示から全画面にしても、それぞれの固定に従う
-        w.OpenViewer(5); Until(() => w.View.ScreenReady); Away(); Edge();
-        CtrlB(); Away();
-        w.ToggleFull(); Pump(400); w.UpdateLayout();
-        Check("1枚表示のまま切り替えても、それぞれの固定に従う", ViewSide() && ViewBar());
+        // どの画面で変えても、ほかの画面でも同じになる
+        Go(0); Top(); Press(w.BarPinBtn); Away();
+        Go(1); bool max = ListSide() && ListBar(); Go(2);
+        Check("固定して見えているものは、端に寄せる案内に出さない", w.ToastPanel.Children.OfType<TextBlock>().Select(t => t.Text).ToArray() is { Length: > 0 } hints && !hints.Contains("メニュー") && !hints.Contains("フォルダ"));
+        Check("窓で固定すると、最大化と全画面でも固定", max && ListSide() && ListBar());
+        Press(w.PinBtn); Away(); Go(1); max = !w.Side.IsVisible; Go(0);
+        Check("全画面で外すと、窓と最大化でも外れる", max && !w.Side.IsVisible && ListBar());
+        CtrlB();
+
+        // 1枚表示から全画面にしても、固定は変わらない
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); CtrlB(); Away();
+        bool window = ViewSide() && ViewBar();
         w.ToggleFull(); Pump(400); Away();
-        Check("戻すと、窓の固定に戻る", !w.Side.IsVisible && w.Viewer.Margin.Left == 0);
+        Check("1枚表示のまま全画面にしても、固定は同じ", window && ViewSide() && ViewBar());
+        CtrlB(); w.ToggleFull(); Pump(400); Away();
+        Check("1枚表示でも、全画面で外すと窓でも外れる", !w.Side.IsVisible && w.Viewer.Margin.Left == 0 && ViewBar());
         CtrlB(); w.Width = 640; Pump(400); w.UpdateLayout();
         Check("いちばん狭い窓で両方固定しても、ボタンが切れない", w.ViewPinBtn.TranslatePoint(new(w.ViewPinBtn.ActualWidth, 0), w).X <= w.ActualWidth && w.ZoomBtn.TranslatePoint(new(0, 0), w.ViewBar).X > 44, $"{w.ZoomBtn.TranslatePoint(new(0, 0), w.ViewBar).X:0}");
         Shot(w, "97-pin-narrow");
@@ -956,7 +963,10 @@ static class Program
         w.ShowOnly(root); Pump(300); w.UpdateLayout();
         Check("固定した一覧から「このフォルダだけ表示」で、その一覧へ戻る", !w.ViewerOpen && ListSide());
         w.Close(); Pump(200);
-        Check("設定を保存", Settings.Load() is { Sidebar: true, SidebarMax: false, SidebarFull: true, ViewSidebar: true, ViewSidebarMax: true, ViewSidebarFull: true, TopBarPinned: true, TopBarPinnedMax: true, TopBarPinnedFull: true });
+        Check("設定を保存", Settings.Load() is { Sidebar: true, ViewSidebar: true, TopBarPinned: true });
+        // 画面ごとに覚えていた版の設定が残っていても、窓の固定を引き継ぐ
+        var file = Path.Combine(Settings.DataDir, "settings.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"Sidebar\"", "\"SidebarMax\": false, \"SidebarFull\": false, \"TopBarPinnedFull\": false, \"Sidebar\""));
         w = Open(); Until(() => !w.Busy, 60000); w.ToggleFull(); Pump(400); w.UpdateLayout();
         Check("次に開いたときも覚えている", ListSide() && ListBar());
         w.Close();
@@ -1007,7 +1017,8 @@ static class Program
         Check("全画面でも固定できる", !w.SideShown && w.Side.IsVisible && Grid.GetColumn(w.Side) == 0);
         Key(w, System.Windows.Input.Key.Escape); Pump(200);
         Check("F11の全画面は、一覧のEscで終わる", !w.FullOn);
-        Check("全画面で固定しても、通常の設定は変わらない", !w.Side.IsVisible);
+        Check("全画面で固定すると、通常の窓でも固定", w.Side.IsVisible && Grid.GetColumn(w.Side) == 0);
+        Pin();
         w.Close();
         Check("設定を保存", !Settings.Load().Sidebar);
     }
@@ -1129,7 +1140,7 @@ static class Program
         Check("一覧と1枚表示で、バーの高さとボタンの位置が同じ", w.BarShown && Math.Abs(Right(w.FullBtn) - full) < 1 && Math.Abs(Right(w.WinBtns) - win) < 1 && Math.Abs(w.TopBar.ActualHeight - tall) < 1, $"{Right(w.FullBtn):0}/{full:0} {Right(w.WinBtns):0}/{win:0} {w.TopBar.ActualHeight}/{tall}");
         Shot(w, "76-list-bar");
         double[] listAt = [Right(w.GridExifBtn), Right(w.GridInfoBtn), Right(w.SizeSlider), Right(w.LookBtn), Right(w.FullBtn)];
-        MoveMouse(w, 700, 300); Pump(900); MoveMouse(w, 2, 300); Pump(300); Press(w.PinBtn); w.UpdateLayout();
+        MoveMouse(w, 700, 300); Pump(900); w.UpdateLayout();
         double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
         MoveMouse(w, wide / 2, high / 2);
         w.OpenViewer(3); Pump(300);
@@ -1223,7 +1234,7 @@ static class Program
         Check("固定中も、情報の位置が同じ", Math.Abs(w.InfoPanel.TranslatePoint(new(0, 0), w).Y - y) < 1, $"{y} {w.InfoPanel.TranslatePoint(new(0, 0), w).Y}");
         Shot(w, "92-view-pinned");
         w.ToggleFull(); Pump(400); w.UpdateLayout();
-        Check("窓で固定しても、全画面は写真だけ", !w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
+        Check("窓で固定すると、全画面でも出たまま", w.ViewBar.IsVisible && Math.Abs(w.View.ActualHeight - (w.Viewer.ActualHeight - w.ViewBar.ActualHeight)) < 1, $"{w.View.ActualHeight}/{w.Viewer.ActualHeight}");
         w.ToggleFull(); Pump(400);
         MoveMouse(w, 600, 20); Press(w.ViewPinBtn); w.UpdateLayout();
         Check("1枚表示でも固定を外せて、離れるまで見せる", w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
