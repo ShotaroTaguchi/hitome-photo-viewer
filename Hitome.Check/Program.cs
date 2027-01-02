@@ -626,15 +626,16 @@ static class Program
         const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
         // つかんだまま順に動かし、そのたびの幅を返す。裏のデスクトップでの捕捉は、並び替えの確認と同じやり方
-        double[] Drag(params double[] by)
+        double[] Drag(params double[] by) => DragOn(w.SideEdge, w.Side, by);
+        double[] DragOn(FrameworkElement edge, FrameworkElement pane, params double[] by)
         {
             Pump(550); w.UpdateLayout();
             var source = PresentationSource.FromVisual(w)!;
             var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
-            var p = w.SideEdge.TranslatePoint(new(4, 120), w);
+            var p = edge.TranslatePoint(new(4, pane == w.Side ? 120 : 300), w);
             mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
             SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
-            var widths = by.Select(d => { SendMouse(w, p.X + d, p.Y); Pump(60); w.UpdateLayout(); return w.Side.ActualWidth; }).ToArray();
+            var widths = by.Select(d => { SendMouse(w, p.X + d, p.Y); Pump(60); w.UpdateLayout(); if (pane != w.Side) Shot(w, pane == w.Info ? "111-info-view" : "110-info-list"); return pane.ActualWidth; }).ToArray();
             Hold(false); SendMouse(w, p.X + by[^1], p.Y, 0x80); Pump(60);
             return widths;
         }
@@ -743,6 +744,25 @@ static class Program
         var saved = Settings.Load().SideWidth;
         w = Open(); w.UpdateLayout();
         Check("次に開いたときも同じ幅", Near(saved, 310) && Near(w.Side.ActualWidth, 310), $"{saved:0} {w.Side.ActualWidth:0}");
+
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); w.ToggleInfo(); Pump(300); w.UpdateLayout(); photos = w.Photos.ActualWidth;
+        double first = w.ListInfo.IsVisible ? w.ListInfo.ActualWidth : 0;
+        a = DragOn(w.ListInfoEdge, w.ListInfo, -20, -40);
+        Check("情報パネルも、左へ引くと広がり、写真はその分狭くなる", Near(first, 290) && Near(a[0], 310) && Near(a[1], 330) && Near(w.Photos.ActualWidth, photos - 40), $"{first:0.00} → {Say(a)} / 写真 {photos:0.00} → {w.Photos.ActualWidth:0.00}");
+        a = DragOn(w.ListInfoEdge, w.ListInfo, -400, -5);
+        Check("情報パネルも窓の1/4で止まり、戻すとカーソルに付いてくる", Near(a[0], w.ActualWidth / 4) && Near(a[1], 335), Say(a));
+        var barSide = w.Bar.TranslatePoint(new(w.Bar.ActualWidth - 1, w.Bar.ActualHeight / 2), w);
+        Check("情報パネルの境目は、写真のスクロールバーに重ならない", w.InputHitTest(barSide) is DependencyObject onBar && w.Bar.IsAncestorOf(onBar));
+        a = DragOn(w.ListInfoEdge, w.ListInfo, 400);
+        Check("情報パネルも狭めすぎない", Near(a[0], 220), Say(a));
+        w.OpenViewer(2); Until(() => w.View.ScreenReady); Pump(200); w.UpdateLayout(); bool alike = w.Info.ActualWidth == w.ListInfo.Width;
+        a = DragOn(w.InfoEdge, w.Info, -60); Pump(300); w.UpdateLayout();
+        double next = w.NextBtn.TranslatePoint(new(w.NextBtn.ActualWidth, 0), w).X, photoEnd = w.View.TranslatePoint(new(w.View.ActualWidth, 0), w).X;
+        Check("1枚表示でも同じ幅で出て、変えられる。写真と矢印も合わせて動く", alike && Near(a[0], 280) && w.View.IsFit && w.ViewerOpen && Near(next, photoEnd - 12), $"{alike} {Say(a)} {next:0} / {photoEnd:0}");
+        w.CloseViewer(); Pump(200); w.UpdateLayout(); bool listToo = Near(w.ListInfo.ActualWidth, 280);
+        w.Close(); saved = Settings.Load().InfoWidth;
+        w = Open(); Pump(300); w.UpdateLayout();
+        Check("情報パネルの幅も、次に開いたときに残る", listToo && Near(saved, 280) && Near(w.ListInfo.ActualWidth, 280), $"{listToo} {saved:0} {w.ListInfo.ActualWidth:0}");
         w.Close();
     }
     /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>

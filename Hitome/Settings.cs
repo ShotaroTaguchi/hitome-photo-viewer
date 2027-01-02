@@ -18,6 +18,7 @@ public sealed class Settings
     /// <summary>フォルダ一覧の幅。窓が狭い間は、これより狭く見せることがある。</summary>
     public double SideWidth { get; set; } = 280;
     public bool ShowInfo { get; set; }
+    public double InfoWidth { get; set; } = 290;
     /// <summary>写真に重ねる撮影情報。</summary>
     public bool ShowExif { get; set; } = true;
     /// <summary>一覧の写真にも撮影情報を重ねる。</summary>
@@ -95,6 +96,7 @@ public sealed class Settings
         RowHeight = Or(RowHeight, 1, 1e6, d.RowHeight);
         Gap = Or(Gap, 0, 1000, d.Gap);
         SideWidth = Or(SideWidth, 1, 1e5, d.SideWidth);
+        InfoWidth = Or(InfoWidth, 1, 1e5, d.InfoWidth);
         Width = Or(Width, 1, 1e5, d.Width);
         Height = Or(Height, 1, 1e5, d.Height);
         Left = Or(Left, -1e6, 1e6, double.NaN);
