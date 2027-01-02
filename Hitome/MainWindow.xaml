@@ -110,7 +110,7 @@
 
         <Grid x:Name="ListArea" Grid.Row="1">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Border x:Name="ListInfo" Grid.Column="2" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
+          <Border x:Name="ListInfo" Grid.Column="2" Width="290" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
             <Grid>
               <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ListInfoPanel" Margin="22,72,22,20"/></ScrollViewer>
               <!-- つかむ所はパネルの内側に取り、隣のスクロールバーとは重ねない -->
@@ -148,7 +148,7 @@
           <WrapPanel x:Name="ExifGear"/>
         </StackPanel>
       </Border>
-      <Border x:Name="Info" Grid.Column="1" Width="290" Background="{DynamicResource Panel}" Visibility="Collapsed">
+      <Border x:Name="Info" Grid.Column="1" Width="290" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
         <Grid>
           <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,72,22,20"/></ScrollViewer>
           <Thumb x:Name="InfoEdge" Style="{StaticResource EdgeThumb}" Width="10" Margin="-2,0,0,0" HorizontalAlignment="Left" Cursor="SizeWE"/>

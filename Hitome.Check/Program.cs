@@ -763,6 +763,39 @@ static class Program
         w.Close(); saved = Settings.Load().InfoWidth;
         w = Open(); Pump(300); w.UpdateLayout();
         Check("情報パネルの幅も、次に開いたときに残る", listToo && Near(saved, 280) && Near(w.ListInfo.ActualWidth, 280), $"{listToo} {saved:0} {w.ListInfo.ActualWidth:0}");
+
+        // 消えるときだけ短く薄れる。写真の並びは待たせない
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); MoveMouse(w, 700, 400); Pump(200); w.UpdateLayout();
+        void Snap(string name) // Shotは落ち着くのを待つので、途中の姿は待たずに写す
+        {
+            var r = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32); r.Render((Visual)w.Content);
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(r)); using var to = File.Create(Path.Combine(_work, name + ".png")); png.Save(to);
+        }
+        void Fades(string name, Action flip, FrameworkElement pane, Func<double> width)
+        {
+            double with = width(), paneWide = pane.ActualWidth, x = pane.TranslatePoint(new(0, 0), w).X;
+            flip(); w.UpdateLayout(); double at = width(); bool over = pane.IsVisible && Near(pane.TranslatePoint(new(0, 0), w).X, x);
+            var sw = Stopwatch.StartNew(); bool thin = Until(() => pane.Opacity is < 0.9 and > 0, 2000);
+            if (thin) Snap("112-fade-" + (pane == w.Side ? "side" : "info") + (w.ViewerOpen ? "-view" : ""));
+            bool gone = Until(() => !pane.IsVisible, 3000); double took = sw.ElapsedMilliseconds;
+            Check(name + "は、写真をすぐ広げてから薄れて消える", Near(at, with + paneWide) && over && thin && gone, $"写真 {with:0} → {at:0} 重なり {over} 薄れ {thin} {took:0}ms");
+            flip(); w.UpdateLayout(); bool back = pane.IsVisible && pane.Opacity == 1 && Near(width(), with);
+            flip(); Pump(40); flip(); Pump(500); w.UpdateLayout();
+            Check(name + "は、すぐ出る。消える途中で戻しても、元どおり", back && pane.IsVisible && pane.Opacity == 1 && pane.IsHitTestVisible && Near(width(), with), $"{back} {pane.IsVisible} {pane.Opacity} {width():0}");
+        }
+        Fades("一覧の情報パネル", w.ToggleInfo, w.ListInfo, () => w.Photos.ActualWidth);
+        if (!w.Side.IsVisible) { w.Sidebar_Click(null, null); w.UpdateLayout(); }
+        Fades("一覧のフォルダ一覧", () => w.Sidebar_Click(null, null), w.Side, () => w.Photos.ActualWidth);
+        w.OpenViewer(2); Until(() => w.View.ScreenReady); Pump(200); w.UpdateLayout();
+        Fades("1枚表示の情報パネル", w.ToggleInfo, w.Info, () => w.View.ActualWidth);
+        w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
+        Fades("1枚表示のフォルダ一覧", () => w.Sidebar_Click(null, null), w.Side, () => w.View.ActualWidth);
+        w.Sidebar_Click(null, null); w.CloseViewer(); Pump(300); w.UpdateLayout();
+        var edgeAt = w.SideEdge.TranslatePoint(new(4, 300), w);
+        SendMouse(w, 700, 400); Pump(300); bool lineOff = w.SideEdge.Opacity == 0;
+        SendMouse(w, edgeAt.X, edgeAt.Y); Pump(30); bool lineOn = w.SideEdge.Opacity == 1; Pump(500); lineOn &= w.SideEdge.Opacity == 1;
+        SendMouse(w, 700, 400); bool lineThin = Until(() => w.SideEdge.Opacity is < 0.9 and > 0, 2000), lineGone = Until(() => w.SideEdge.Opacity == 0, 2000);
+        Check("幅を変える線は、合わせるとすぐ出て、離れると薄れて消える", lineOff && lineOn && lineThin && lineGone, $"{lineOff} {lineOn} {lineThin} {lineGone}");
         w.Close();
     }
     /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>
