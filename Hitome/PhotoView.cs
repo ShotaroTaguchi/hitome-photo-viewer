@@ -373,7 +373,7 @@ sealed class PhotoView : FrameworkElement
     {
         Focus();
         var p = e.GetPosition(this);
-        // 一覧でのダブルクリックは、1回目で開いて2回目がここに届く。拡大するのは、両方ともここで押されたときだけ
+        // 拡大するのは、2回ともここで押されたときだけ。1枚表示を開いた操作の続きは数えない
         if (e.ClickCount == 1) _armed = true;
         else if (e.ClickCount == 2 && _armed) { _armed = false; ToggleActual(p); return; }
         if (!_fit) { _drag = p; CaptureMouse(); Cursor = Cursors.SizeAll; }
