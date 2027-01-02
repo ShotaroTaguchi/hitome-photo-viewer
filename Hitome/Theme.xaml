@@ -235,10 +235,18 @@
   </Style>
 
   <!-- フォルダ一覧の行 -->
+  <!-- キーボードで動かしているときだけ出す枠 -->
+  <Style x:Key="FolderFocus">
+    <Setter Property="Control.Template">
+      <Setter.Value>
+        <ControlTemplate><Rectangle Margin="8,1" RadiusX="6" RadiusY="6" Stroke="{DynamicResource Accent}" StrokeThickness="1.5"/></ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="FolderItem" TargetType="ListBoxItem">
     <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FolderFocus}"/>
     <Setter Property="ToolTip" Value="{Binding Path}"/>
     <Setter Property="Template">
       <Setter.Value>
@@ -246,9 +254,6 @@
           <Border x:Name="b" CornerRadius="6" Margin="8,1" Height="34" Background="Transparent"><ContentPresenter/></Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="b" Property="Background" Value="{DynamicResource Press}"/>
-            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>

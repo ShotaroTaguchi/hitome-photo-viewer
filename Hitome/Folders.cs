@@ -66,6 +66,14 @@ sealed class FolderRules(Dictionary<string, bool> rules)
         _cache.Clear();
     }
 
+    public Dictionary<string, bool> Copy() => new(rules);
+    public void Restore(Dictionary<string, bool> to)
+    {
+        rules.Clear();
+        foreach (var (k, v) in to) rules[k] = v;
+        _cache.Clear();
+    }
+
     /// <summary>フォルダの名前が変わった。配下の指定も移す。</summary>
     public void Rename(string from, string to)
     {
@@ -197,6 +205,16 @@ static class Folders
         }
         foreach (var r in result) r.Movable = result.Count > 1;
         return result;
+    }
+
+    /// <summary>いま表示しているものの名前。1つのフォルダだけなら、その名前。</summary>
+    public static string ShownName(List<FolderRow> tree)
+    {
+        if (tree.All(r => r.Check == true)) return "すべての写真";
+        int all = tree.Sum(r => r.Shown);
+        for (var rows = tree; rows.FirstOrDefault(r => r.Shown > 0 && r.Shown == all) is { } r; rows = r.Children)
+            if (r.Check == true) return r.Name;
+        return "選んだフォルダ";
     }
 
     /// <summary>並べ替えとグループ分け。</summary>

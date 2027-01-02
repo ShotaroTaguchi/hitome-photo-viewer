@@ -35,7 +35,8 @@ public sealed class Settings
     public Dictionary<string, bool> FolderRules { get; set; } = [];
     /// <summary>並び替えた階層の順番。親フォルダのパスごとに、中のフォルダ名を並べる。登録したフォルダ自体は "" に、パスで並べる。書かれていない階層は、追加した順か名前順。</summary>
     public Dictionary<string, List<string>> FolderOrder { get; set; } = [];
-    public string? Folder { get; set; }
+    /// <summary>「このフォルダだけ表示」にする前の FolderRules。元に戻すまで残す。</summary>
+    public Dictionary<string, bool>? RulesBefore { get; set; }
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;
     public double Width { get; set; } = 1280;

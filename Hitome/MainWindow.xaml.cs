@@ -127,21 +127,8 @@ public partial class MainWindow : Window
         _searchDelay.Tick += (_, _) => { _searchDelay.Stop(); Refresh(true); };
         FolderList.SelectionChanged += (_, _) =>
         {
-            if (_syncing || FolderList.SelectedItem is not FolderRow r) return;
-            _s.Folder = r.Path;
-            if (r.Path == null) ClearSearch();
-            if (ViewerOpen) CloseViewer(); // 選んだフォルダの一覧を見せる
-            Refresh(true);
+            if (!_syncing && FolderList.SelectedItem is FolderRow r) _at = r.Path;
         };
-        FolderList.PreviewMouseLeftButtonUp += (_, e) =>
-        {
-            // 1枚表示から、いま選んであるフォルダを押したときも、その一覧へ戻る
-            if (ViewerOpen && !_expanding && !OnCheckBox(e.OriginalSource) && (e.OriginalSource as FrameworkElement)?.DataContext is FolderRow) CloseViewer();
-            _expanding = false;
-            // すでに選んであるときも、押せば本当に全部が出るようにする
-            if (Search.Text.Length > 0 && !OnCheckBox(e.OriginalSource) && (e.OriginalSource as FrameworkElement)?.DataContext is FolderRow { Path: null }) { ClearSearch(); Refresh(true); }
-        };
-        FolderList.MouseDoubleClick += (_, e) => { if (!OnCheckBox(e.OriginalSource) && FolderList.SelectedItem is FolderRow r) Toggle(r); };
         FolderList.PreviewKeyDown += FolderList_KeyDown;
         FolderList.PreviewMouseRightButtonUp += FolderList_RightClick;
         InitFolderOrder();
@@ -220,13 +207,6 @@ public partial class MainWindow : Window
     {
         Busy = t != null && !_lib.Failed;
         StatusText.Text = t ?? "";
-        // 選んでいたフォルダが、名前の変更や削除でなくなったら、空の一覧のまま残さない
-        if (t == null && _s.Folder is { } f && _all.Length > 0 && !_s.Roots.Contains(f, StringComparer.OrdinalIgnoreCase) && !_all.Any(p => Library.IsUnder(p.Path, f)))
-        {
-            _s.Folder = null;
-            BuildFolderList();
-            Refresh(true);
-        }
         UpdateEmpty();
         if (t == null) RetryUnread();
     }
@@ -559,13 +539,12 @@ public partial class MainWindow : Window
     void Refresh(bool toTop)
     {
         IEnumerable<Photo> q = _all.Where(p => _rules.IsVisible(p.Dir));
-        if (_s.Folder is { } f) q = q.Where(p => Library.IsUnder(p.Path, f));
         foreach (var w in Search.Text.Split([' ', '　'], StringSplitOptions.RemoveEmptyEntries))
             q = q.Where(p => Folders.Relative(p.Path, _s.Roots).Contains(w, StringComparison.CurrentCultureIgnoreCase));
         var (items, groups) = Folders.Arrange(q, _s.Sort, _s.Tile ? GroupMode.None : _s.Group, _s.Roots, _orders);
         Photos.SetItems(items, groups, toTop);
 
-        TitleText.Text = _s.Folder == null ? "すべての写真" : (FolderList.SelectedItem as FolderRow)?.Name ?? Path.GetFileName(_s.Folder);
+        TitleText.Text = Folders.ShownName(_tree);
         CountText.Text = $"{items.Count:N0}枚";
         UpdateEmpty();
 
@@ -596,8 +575,7 @@ public partial class MainWindow : Window
         bool none = _s.Roots.Count == 0;
         EmptyBtn.Visibility = none || (_all.Length == 0 && !Busy) ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = none ? "写真の入ったフォルダを追加\nサブフォルダもまとめて表示"
-            : _all.Length > 0 && !_all.Any(p => (_s.Folder == null || Library.IsUnder(p.Path, _s.Folder)) && _rules.IsVisible(p.Dir))
-                ? _s.Folder == null ? "すべてのフォルダが非表示" : "このフォルダは非表示"
+            : _all.Length > 0 && !_all.Any(p => _rules.IsVisible(p.Dir)) ? "すべてのフォルダが非表示"
             : Search.Text.Length > 0 ? "一致する写真がありません"
             : Busy ? "写真を探しています…"
             : _all.Length == 0 ? "表示できる写真が見つかりませんでした\nRAWファイルは対象外です" : "写真がありません";
@@ -624,6 +602,9 @@ public partial class MainWindow : Window
 
     // ---- フォルダ ----
 
+    /// <summary>キーボードで動かせる行。表示する写真には関わらない。null は「すべての写真」。</summary>
+    string? _at;
+
     void BuildFolderList()
     {
         var rows = new List<FolderRow> { new() { Name = "すべての写真", Count = _all.Length, Shown = _tree.Sum(r => r.Shown) } };
@@ -640,7 +621,9 @@ public partial class MainWindow : Window
         FolderList.ItemsSource = rows;
         FadeMoving();
         if (y > 0) { FolderList.UpdateLayout(); sv!.ScrollToVerticalOffset(y); }
-        FolderList.SelectedItem = rows.FirstOrDefault(r => string.Equals(r.Path, _s.Folder, StringComparison.OrdinalIgnoreCase));
+        // 閉じた階層の中やなくなったフォルダにいたら、見えている親へ移る
+        FolderList.SelectedItem = rows.Where(r => r.Path != null && _at != null && Library.IsUnder(_at, r.Path)).MaxBy(r => r.Path!.Length) ?? rows[0];
+        _at = ((FolderRow)FolderList.SelectedItem).Path;
         _syncing = false;
     }
 
@@ -648,8 +631,6 @@ public partial class MainWindow : Window
     {
         if (r.Children.Count == 0 || r.Path == null) return;
         if (!_expanded.Remove(r.Path)) _expanded.Add(r.Path);
-        else if (_s.Folder != null && !string.Equals(_s.Folder, r.Path, StringComparison.OrdinalIgnoreCase) && Library.IsUnder(_s.Folder, r.Path))
-        { _s.Folder = r.Path; BuildFolderList(); Refresh(true); return; }
         BuildFolderList();
     }
 
@@ -663,13 +644,6 @@ public partial class MainWindow : Window
         return null;
     }
 
-    static bool OnCheckBox(object source)
-    {
-        for (var o = source as DependencyObject; o is System.Windows.Media.Visual; o = System.Windows.Media.VisualTreeHelper.GetParent(o))
-            if (o is CheckBox) return true;
-        return false;
-    }
-
     void FolderCheck_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is FolderRow r) SetFolderVisible(r, r.Check != true);
@@ -679,17 +653,46 @@ public partial class MainWindow : Window
     internal void SetFolderVisible(FolderRow r, bool visible)
     {
         foreach (var p in r.Path == null ? _s.Roots.ToArray() : [r.Path]) _rules.Set(p, visible);
+        OnChecked();
+    }
+
+    void OnChecked()
+    {
+        if (_s.RulesBefore is { } b && b.Count == _s.FolderRules.Count && !b.Except(_s.FolderRules).Any()) _s.RulesBefore = null; // もう元と同じ
         _s.Save();
         OnLibrary(_all);
     }
 
+    /// <summary>このフォルダと、その中だけにチェックを付ける。続けて使っても、戻せるのは最初のチェック。</summary>
+    internal void ShowOnly(string dir)
+    {
+        var path = Target?.Path;
+        if (ViewerOpen) CloseViewer();
+        _s.RulesBefore ??= _rules.Copy();
+        foreach (var r in _s.Roots) _rules.Set(r, false);
+        _rules.Set(dir, true);
+        for (var d = Path.GetDirectoryName(dir); d != null && _s.Roots.Any(r => Library.IsUnder(d, r)); d = Path.GetDirectoryName(d)) _expanded.Add(d);
+        _at = dir;
+        ClearSearch(); // 後から絞り込み直しが走ると、先頭へ戻されてしまう
+        OnChecked();
+        FolderList.ScrollIntoView(FolderList.SelectedItem);
+        Photos.Current = path == null ? -1 : Photos.IndexOf(path);
+        if (Photos.Current >= 0) Photos.EnsureVisible(Photos.Current, false); else Photos.ScrollTo(0, false);
+    }
+
+    internal void RestoreChecks()
+    {
+        if (_s.RulesBefore is not { } before) return;
+        _rules.Restore(before);
+        _s.RulesBefore = null;
+        OnChecked();
+    }
+
     void Expander_Down(object sender, MouseButtonEventArgs e)
     {
-        _expanding = true;
         if ((sender as FrameworkElement)?.DataContext is FolderRow r) Toggle(r);
         e.Handled = true;
     }
-    bool _expanding;
 
     void FolderList_KeyDown(object sender, KeyEventArgs e)
     {
@@ -717,13 +720,20 @@ public partial class MainWindow : Window
     internal ContextMenu FolderMenu(FolderRow r)
     {
         var m = _folderMenu = new ContextMenu();
+        var back = Item("元のチェックに戻す", RestoreChecks);
+        back.IsEnabled = _s.RulesBefore != null;
         if (r.Path is not { } path)
         {
+            m.Items.Add(back);
+            m.Items.Add(new Separator());
             var reset = Item("すべての並び順をリセット", ResetAllOrders);
             reset.IsEnabled = _orders.Any;
             m.Items.Add(reset);
             return m;
         }
+        m.Items.Add(Item("このフォルダだけ表示", () => ShowOnly(path)));
+        m.Items.Add(back);
+        m.Items.Add(new Separator());
         m.Items.Add(Item("エクスプローラーで開く", () => Launch(path)));
         AddMoveItems(m, r);
         if (r.IsRoot)
@@ -753,7 +763,6 @@ public partial class MainWindow : Window
         }
         if (!added) return;
         Busy = true;
-        _s.Folder = null;
         _s.Save();
         OnLibrary(_all);
         _lib.SetRoots(_s.Roots);
@@ -763,7 +772,7 @@ public partial class MainWindow : Window
     {
         _s.Roots.Remove(path);
         _rules.Forget(path);
-        if (_s.Folder != null && Library.IsUnder(_s.Folder, path)) _s.Folder = null;
+        if (_s.RulesBefore != null) new FolderRules(_s.RulesBefore).Forget(path);
         _s.Save();
         OnLibrary(_all);
         _lib.SetRoots(_s.Roots);
@@ -952,7 +961,7 @@ public partial class MainWindow : Window
         m.Items.Add(Item("ファイルをコピー", CopyFile, "Ctrl+C"));
         m.Items.Add(Item("パスをコピー", () => { if (Target is { } p) Try(() => Clipboard.SetText(p.Path)); }));
         m.Items.Add(new Separator());
-        m.Items.Add(Item("このフォルダだけを表示", () => { if (Target is { } p) GoToFolder(p.Dir); }));
+        m.Items.Add(Item("このフォルダだけ表示", () => { if (Target is { } p) ShowOnly(p.Dir); }));
         m.Items.Add(new Separator());
         m.Items.Add(trash);
         m.Items.Add(line);
@@ -961,19 +970,6 @@ public partial class MainWindow : Window
     }
 
     Photo? Target => ViewerOpen ? _gone ? null : _shown : Photos.Current >= 0 && Photos.Current < Photos.Items.Count ? Photos.Items[Photos.Current] : null;
-
-    internal void GoToFolder(string dir)
-    {
-        var path = Target?.Path;
-        if (ViewerOpen) CloseViewer();
-        _s.Folder = dir;
-        for (var d = Path.GetDirectoryName(dir); d != null && _s.Roots.Any(r => Library.IsUnder(d, r)); d = Path.GetDirectoryName(d)) _expanded.Add(d);
-        ClearSearch(); // 後から絞り込み直しが走ると、先頭へ戻されてしまう
-        BuildFolderList();
-        if (FolderList.SelectedItem != null) FolderList.ScrollIntoView(FolderList.SelectedItem);
-        Refresh(true);
-        if (path != null) { Photos.Current = Photos.IndexOf(path); Photos.EnsureVisible(Photos.Current, false); }
-    }
 
     static void Try(Action a) { try { a(); } catch (Exception e) when (e is ExternalException or System.ComponentModel.Win32Exception or IOException) { } }
     static void Launch(string path) => Try(() => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }));

@@ -89,7 +89,7 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// フォルダの名前が変わった。位置、中の順番、表示・非表示、開閉、選択を引き継ぐ。
+    /// フォルダの名前が変わった。位置、中の順番、表示・非表示、開閉を引き継ぐ。
     /// 写真の場所もすぐ書き換えるので、調べ直すのを待たずに新しい名前で出る。
     /// </summary>
     void OnRenamed(string from, string to)
@@ -97,6 +97,7 @@ public partial class MainWindow
         if (!_all.Any(p => Library.IsUnder(p.Path, from))) return; // 写真のないフォルダか、もう引き継いだもの
         string Map(string path) => Library.IsUnder(path, from) ? to + path[from.Length..] : path;
         _rules.Rename(from, to);
+        if (_s.RulesBefore != null) new FolderRules(_s.RulesBefore).Rename(from, to);
         _orders.Rename(from, to);
         var undo = _undo.Reverse().Select(u => u is Trashed t ? t with { Photo = t.Photo.Moved(from, to) } : u).ToArray();
         _undo.Clear();
@@ -108,7 +109,7 @@ public partial class MainWindow
         var open = _expanded.Select(Map).ToArray();
         _expanded.Clear();
         _expanded.UnionWith(open);
-        if (_s.Folder != null) _s.Folder = Map(_s.Folder);
+        if (_at != null) _at = Map(_at);
         if (_viewPath != null) _viewPath = Map(_viewPath);
         _s.Save();
         OnLibrary(_all.Select(p => p.Moved(from, to)).ToArray());
@@ -160,9 +161,9 @@ public partial class MainWindow
 
     void FolderArea_Down(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount != 1 || (e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow { Movable: true } r || OnRowButton(e.OriginalSource)) return;
+        if (e.ClickCount != 1 || (e.OriginalSource as FrameworkElement)?.DataContext is not FolderRow { Path: not null } r || OnRowButton(e.OriginalSource)) return;
         if (!Mouse.Capture(FolderArea, CaptureMode.SubTree)) return; // マウスを追えないときは、ふつうのクリックに任せる
-        // ふつうは押した瞬間に選ばれるが、つかんだだけで写真が切り替わらないよう、選ぶのは離すまで待つ
+        // つかんだだけで中のフォルダが開かないよう、離すまで待つ
         e.Handled = true;
         _drag = new(r, InFolderArea(e));
     }
@@ -175,6 +176,7 @@ public partial class MainWindow
         if (!d.Moving)
         {
             if (Math.Abs(d.At.X - d.From.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(d.At.Y - d.From.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            if (!d.Row.Movable) { EndDrag(); return; }
             d.Moving = true;
             FolderList.IsHitTestVisible = false; // 動かしている間は、通り過ぎた行を光らせない
             DragName.Text = d.Row.Name;
@@ -196,10 +198,11 @@ public partial class MainWindow
             if (d.To >= 0) MoveFolder(d.Row.Path!, d.To);
             return;
         }
-        // 動かさずに離したので、ただのクリックとして選ぶ
+        // 動かさずに離したので、ただのクリックとして、中のフォルダを開く・閉じる
         if (RowOf(d.Row.Path) is not { } row) return;
-        (FolderList.ItemContainerGenerator.ContainerFromItem(row) as UIElement)?.Focus();
         FolderList.SelectedItem = row;
+        Toggle(row);
+        RefocusFolder();
     }
 
     /// <summary>ドラッグを終える。順番はまだ変えない。</summary>
