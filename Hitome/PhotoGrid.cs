@@ -24,7 +24,7 @@ sealed class PhotoGrid : FrameworkElement
 
     // 写真の上に重ねる色は、配色によらず同じにする
     static readonly Typeface Heading = new("Noto Serif JP, Yu Mincho, Sitka Heading");
-    static readonly Typeface Regular = new("Segoe UI Variable Text, Noto Sans JP, Yu Gothic UI");
+    static readonly Typeface Regular = new("Noto Sans JP, Segoe UI Variable Text, Yu Gothic UI");
 
     static Brush Frozen(string c) { var b = (Brush)new BrushConverter().ConvertFromString(c)!; b.Freeze(); return b; }
 

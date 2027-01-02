@@ -1229,7 +1229,7 @@ public partial class MainWindow : Window
         ToastPanel.Children.Clear();
         foreach (var (key, text) in items)
         {
-            double gap = ToastPanel.Children.Count > 0 ? 20 : 0;
+            double gap = ToastPanel.Children.Count > 0 ? 18 : 0;
             if (key != null)
             {
                 var cap = new Border

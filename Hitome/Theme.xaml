@@ -2,8 +2,9 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!-- 色は Theme.cs にまとめてある -->
   <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
-  <!-- 操作部は読みやすいゴシック、写真に添える見出しとExifはセリフ、と役割で分ける -->
-  <FontFamily x:Key="Ui">Segoe UI Variable Text, Noto Sans JP, Yu Gothic UI</FontFamily>
+  <!-- 操作はゴシック、写真の入れ物の名前 (題名・月・フォルダ) とExifはセリフ、と役割で分ける -->
+  <FontFamily x:Key="Ui">Noto Sans JP, Segoe UI Variable Text, Yu Gothic UI</FontFamily>
+  <FontFamily x:Key="Serif">Noto Serif JP, Yu Mincho, Sitka Heading</FontFamily>
 
   <Style x:Key="Btn" TargetType="Button">
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
