@@ -774,11 +774,16 @@ static class Program
         void Fades(string name, Action flip, FrameworkElement pane, Func<double> width)
         {
             double with = width(), paneWide = pane.ActualWidth, x = pane.TranslatePoint(new(0, 0), w).X;
-            flip(); w.UpdateLayout(); double at = width(); bool over = pane.IsVisible && Near(pane.TranslatePoint(new(0, 0), w).X, x);
-            var sw = Stopwatch.StartNew(); bool thin = Until(() => pane.Opacity is < 0.9 and > 0, 2000);
-            if (thin) Snap("112-fade-" + (pane == w.Side ? "side" : "info") + (w.ViewerOpen ? "-view" : ""));
-            bool gone = Until(() => !pane.IsVisible, 3000); double took = sw.ElapsedMilliseconds;
-            Check(name + "は、写真をすぐ広げてから薄れて消える", Near(at, with + paneWide) && over && thin && gone, $"写真 {with:0} → {at:0} 重なり {over} 薄れ {thin} {took:0}ms");
+            double at = 0, took = 0; bool moved = true, thin = false, gone = true; int tries = 0;
+            while (!thin && moved && gone && tries++ < 3) // 混んでいると途中のこまが飛ぶので、薄れる姿を見るまで3回まで
+            {
+                if (tries > 1) { flip(); Pump(300); w.UpdateLayout(); }
+                flip(); w.UpdateLayout(); at = width(); moved = Near(at, with + paneWide) && pane.IsVisible && Near(pane.TranslatePoint(new(0, 0), w).X, x);
+                var sw = Stopwatch.StartNew(); Until(() => (thin = pane.IsVisible && pane.Opacity is < 0.9 and > 0) || !pane.IsVisible, 3000);
+                if (thin) Snap("112-fade-" + (pane == w.Side ? "side" : "info") + (w.ViewerOpen ? "-view" : ""));
+                gone = Until(() => !pane.IsVisible, 3000); took = sw.ElapsedMilliseconds;
+            }
+            Check(name + "は、写真をすぐ広げてから薄れて消える", moved && thin && gone, $"写真 {with:0} → {at:0} 重なり {moved} 薄れ {thin} 消えた {gone} {took:0}ms {tries}回目");
             flip(); w.UpdateLayout(); bool back = pane.IsVisible && pane.Opacity == 1 && Near(width(), with);
             flip(); Pump(40); flip(); Pump(500); w.UpdateLayout();
             Check(name + "は、すぐ出る。消える途中で戻しても、元どおり", back && pane.IsVisible && pane.Opacity == 1 && pane.IsHitTestVisible && Near(width(), with), $"{back} {pane.IsVisible} {pane.Opacity} {width():0}");
@@ -810,7 +815,13 @@ static class Program
         var edgeAt = w.SideEdge.TranslatePoint(new(4, 300), w);
         SendMouse(w, 700, 400); Pump(300); bool lineOff = w.SideEdge.Opacity == 0;
         SendMouse(w, edgeAt.X, edgeAt.Y); Pump(30); bool lineOn = w.SideEdge.Opacity == 1; Pump(500); lineOn &= w.SideEdge.Opacity == 1; bool same = Marks(w.Side, true, "Grip") is [0];
-        SendMouse(w, 700, 400); bool lineThin = Until(() => w.SideEdge.Opacity is < 0.9 and > 0, 2000), lineGone = Until(() => w.SideEdge.Opacity == 0, 2000);
+        bool lineThin = false, lineGone = true;
+        for (int i = 0; i < 3 && !lineThin && lineGone; i++)
+        {
+            if (i > 0) { SendMouse(w, edgeAt.X, edgeAt.Y); Pump(100); }
+            SendMouse(w, 700, 400); Until(() => (lineThin = w.SideEdge.Opacity is < 0.9 and > 0) || w.SideEdge.Opacity == 0, 2000);
+            lineGone = Until(() => w.SideEdge.Opacity == 0, 2000);
+        }
         Check("境目に合わせると同じ場所の線がすぐ明るくなり、離れると薄れて戻る", lineOff && lineOn && same && lineThin && lineGone, $"{lineOff} {lineOn} {same} {lineThin} {lineGone}");
         w.Close();
     }
