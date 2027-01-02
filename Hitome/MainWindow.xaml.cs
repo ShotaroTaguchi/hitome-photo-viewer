@@ -809,7 +809,6 @@ public partial class MainWindow : Window
         Browser.ColumnDefinitions[0].MinWidth = lend && _s.Sidebar ? Side.Width : 0;
         ((Grid)Side.Parent).Children.Remove(Side);
         to.Children.Add(Side);
-        if (lend) Side.BorderThickness = new(0, 0, 1, 0);
     }
 
     /// <summary>左右のパネルの幅の範囲。写真が主役なので窓の1/4まで。狭い窓でも、はじめの幅までは広げられる。</summary>
@@ -839,13 +838,13 @@ public partial class MainWindow : Window
     void LayoutSide()
     {
         bool docked = SideDocked, view = ViewerOpen;
+        Fade.Show(Side);
         LendSide(view && docked);
         Viewer.Margin = new(view && docked ? Side.Width : 0, 0, 0, 0); // 1枚表示で固定したら、写真を右へ寄せて重ねない
         _side = false;
         _sideTimer.Stop();
         SideShift.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, null);
         Grid.SetColumn(Side, docked ? 0 : 1); // 固定中は写真の横に、そうでなければ写真の上に置く
-        Side.BorderThickness = new(0, 0, docked ? 0 : 1, 0);
         Side.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
         PinBtn.Content = docked ? "\uE77A" : "\uE718";
         PinBtn.ToolTip = docked ? "固定を解除 (Ctrl+B)。左端にマウスを当てると表示されます" : "開いたままにする (Ctrl+B)";
@@ -884,6 +883,7 @@ public partial class MainWindow : Window
     {
         if (SideDocked || on == _side) return;
         _side = on;
+        Fade.Show(Side);
         if (on && ViewerOpen) { LendSide(true); ShowArrow(PrevBtn, false); HideToast(null, EventArgs.Empty); }
         if (on) { Side.Visibility = Visibility.Visible; _sideTimer.Start(); }
         else
@@ -1155,7 +1155,7 @@ public partial class MainWindow : Window
     /// <summary>一覧の情報パネル。マウスを乗せている写真、なければ青い枠の写真について出す。</summary>
     async Task UpdateListInfo()
     {
-        if (ViewerOpen || !ListInfo.IsVisible) return;
+        if (ViewerOpen || !ListInfo.IsVisible || Fade.Leaving(ListInfo)) return;
         int i = Photos.Hovered >= 0 ? Photos.Hovered : Photos.Ringed;
         var p = _listed = i >= 0 && i < Photos.Items.Count ? Photos.Items[i] : null;
         if (p == null)
@@ -1435,18 +1435,33 @@ public partial class MainWindow : Window
 
     bool InfoFits => ListArea.ActualWidth >= 660;
 
+    /// <summary>右のパネルを出し入れする。消すときは場所をすぐ空け、写真に重ねたまま薄れさせる。変わったら true。</summary>
+    static bool ShowPane(Border pane, int column, bool on, StackPanel inside)
+    {
+        if (on == (pane.Visibility == Visibility.Visible && !Fade.Leaving(pane))) return false;
+        Grid.SetColumn(pane, on ? column : 0);
+        Grid.SetColumnSpan(pane, on ? 1 : column + 1);
+        Panel.SetZIndex(pane, on ? 0 : 2);
+        void Hide() { pane.Visibility = Visibility.Collapsed; inside.Children.Clear(); }
+        if (on) { Fade.Show(pane); pane.Visibility = Visibility.Visible; }
+        else if (pane.IsVisible) Fade.Out(pane, Hide);
+        else Hide();
+        return true;
+    }
+
     void LayoutInfo()
     {
-        Info.Visibility = _s.ShowInfo ? Visibility.Visible : Visibility.Collapsed;
+        ShowPane(Info, 1, _s.ShowInfo, InfoPanel);
         NextBtn.Margin = new(12, 12, 12 + (_s.ShowInfo ? Info.Width : 0), 12); // 矢印は写真の右端に置く
         // 窓が狭いと写真の場所がなくなるので、広がるまで隠しておく
-        var list = _s.ShowInfo && InfoFits ? Visibility.Visible : Visibility.Collapsed;
+        bool list = _s.ShowInfo && InfoFits;
         ListInfoPanel.Margin = new(22, BarDocked ? 16 : 72, 22, 20);
-        if (ListInfo.Visibility == list) return;
-        ListInfo.Visibility = list;
+        if (!ShowPane(ListInfo, 2, list, ListInfoPanel)) return;
         _listed = null;
+        _pointed.Stop();
+        if (!list) return;
         ListInfoPanel.Children.Clear();
-        _pointed.Stop(); _pointed.Start();
+        _pointed.Start();
     }
 
     internal void ToggleInfo()

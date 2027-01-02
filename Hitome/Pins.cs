@@ -20,8 +20,14 @@ public partial class MainWindow
 
     internal void Sidebar_Click(object? sender, RoutedEventArgs? e)
     {
+        bool was = SideDocked;
         if (ViewerOpen) _s.ViewSidebar = !_s.ViewSidebar; else _s.Sidebar = !_s.Sidebar;
         LayoutSide();
+        if (!was) return;
+        // 写真はすぐ広げ、フォルダ一覧はその上に重ねたまま薄れさせる
+        if (ViewerOpen) LendSide(true);
+        Side.Visibility = Visibility.Visible;
+        Fade.Out(Side, () => { if (!_side && !SideDocked) Side.Visibility = Visibility.Collapsed; });
     }
 
     /// <summary>固定する。外したときは、マウスが離れるまでそのまま見せておく。</summary>

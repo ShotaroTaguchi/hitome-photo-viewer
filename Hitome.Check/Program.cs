@@ -763,6 +763,66 @@ static class Program
         w.Close(); saved = Settings.Load().InfoWidth;
         w = Open(); Pump(300); w.UpdateLayout();
         Check("情報パネルの幅も、次に開いたときに残る", listToo && Near(saved, 280) && Near(w.ListInfo.ActualWidth, 280), $"{listToo} {saved:0} {w.ListInfo.ActualWidth:0}");
+
+        // 消えるときだけ短く薄れる。写真の並びは待たせない
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000); MoveMouse(w, 700, 400); Pump(200); w.UpdateLayout();
+        void Snap(string name) // Shotは落ち着くのを待つので、途中の姿は待たずに写す
+        {
+            var r = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32); r.Render((Visual)w.Content);
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(r)); using var to = File.Create(Path.Combine(_work, name + ".png")); png.Save(to);
+        }
+        void Fades(string name, Action flip, FrameworkElement pane, Func<double> width)
+        {
+            double with = width(), paneWide = pane.ActualWidth, x = pane.TranslatePoint(new(0, 0), w).X;
+            double at = 0, took = 0; bool moved = true, thin = false, gone = true; int tries = 0;
+            while (!thin && moved && gone && tries++ < 3) // 混んでいると途中のこまが飛ぶので、薄れる姿を見るまで3回まで
+            {
+                if (tries > 1) { flip(); Pump(300); w.UpdateLayout(); }
+                flip(); w.UpdateLayout(); at = width(); moved = Near(at, with + paneWide) && pane.IsVisible && Near(pane.TranslatePoint(new(0, 0), w).X, x);
+                var sw = Stopwatch.StartNew(); Until(() => (thin = pane.IsVisible && pane.Opacity is < 0.9 and > 0) || !pane.IsVisible, 3000);
+                if (thin) Snap("112-fade-" + (pane == w.Side ? "side" : "info") + (w.ViewerOpen ? "-view" : ""));
+                gone = Until(() => !pane.IsVisible, 3000); took = sw.ElapsedMilliseconds;
+            }
+            Check(name + "は、写真をすぐ広げてから薄れて消える", moved && thin && gone, $"写真 {with:0} → {at:0} 重なり {moved} 薄れ {thin} 消えた {gone} {took:0}ms {tries}回目");
+            flip(); w.UpdateLayout(); bool back = pane.IsVisible && pane.Opacity == 1 && Near(width(), with);
+            flip(); Pump(40); flip(); Pump(500); w.UpdateLayout();
+            Check(name + "は、すぐ出る。消える途中で戻しても、元どおり", back && pane.IsVisible && pane.Opacity == 1 && pane.IsHitTestVisible && Near(width(), with), $"{back} {pane.IsVisible} {pane.Opacity} {width():0}");
+        }
+        Fades("一覧の情報パネル", w.ToggleInfo, w.ListInfo, () => w.Photos.ActualWidth);
+        if (!w.Side.IsVisible) { w.Sidebar_Click(null, null); w.UpdateLayout(); }
+        Fades("一覧のフォルダ一覧", () => w.Sidebar_Click(null, null), w.Side, () => w.Photos.ActualWidth);
+        w.OpenViewer(2); Until(() => w.View.ScreenReady); Pump(200); w.UpdateLayout();
+        Fades("1枚表示の情報パネル", w.ToggleInfo, w.Info, () => w.View.ActualWidth);
+        w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
+        Fades("1枚表示のフォルダ一覧", () => w.Sidebar_Click(null, null), w.Side, () => w.View.ActualWidth);
+        w.Sidebar_Click(null, null); w.CloseViewer(); Pump(300); w.UpdateLayout();
+        // 境目の線。画面の点で見て、パネルの端から何点目がその色かを返す
+        double dots = VisualTreeHelper.GetDpi(w).DpiScaleX;
+        int[] Marks(FrameworkElement pane, bool right, string key)
+        {
+            var all = (FrameworkElement)w.Content; w.UpdateLayout();
+            var r = new RenderTargetBitmap((int)Math.Round(all.ActualWidth * dots), (int)Math.Round(all.ActualHeight * dots), 96 * dots, 96 * dots, PixelFormats.Pbgra32); r.Render(all);
+            int from = (int)Math.Round(pane.TranslatePoint(new(right ? pane.ActualWidth : 0, 0), all).X * dots) - (right ? 8 : 0);
+            var row = new int[8]; r.CopyPixels(new Int32Rect(from, (int)(pane.ActualHeight * dots * 0.8), 8, 1), row, 8 * 4, 0);
+            var c = ((SolidColorBrush)Theme.Get(key)).Color; int want = c.R << 16 | c.G << 8 | c.B;
+            return [.. Enumerable.Range(0, 8).Where(k => (row[k] & 0xFFFFFF) == want).Select(k => right ? 7 - k : k)];
+        }
+        string Put(int[] x) => "[" + string.Join(" ", x) + "]";
+        var lines = (Marks(w.Side, true, "Edge"), Marks(w.ListInfo, false, "Edge"));
+        Check("左右のパネルと写真の境目に、細い線がいつも出ている", lines.Item1 is [0] && lines.Item2 is [0], $"左 {Put(lines.Item1)} 右 {Put(lines.Item2)} 倍率 {dots}");
+        Shot(w, "113-lines"); w.SetTheme(ThemeChoice.Light); Shot(w, "114-lines-light"); w.SetTheme(ThemeChoice.Dark);
+        w.Search.Text = "ない写真"; Pump(600); Shot(w, "115-lines-empty"); w.Search.Text = ""; Pump(500); w.UpdateLayout();
+        var edgeAt = w.SideEdge.TranslatePoint(new(4, 300), w);
+        SendMouse(w, 700, 400); Pump(300); bool lineOff = w.SideEdge.Opacity == 0;
+        SendMouse(w, edgeAt.X, edgeAt.Y); Pump(30); bool lineOn = w.SideEdge.Opacity == 1; Pump(500); lineOn &= w.SideEdge.Opacity == 1; bool same = Marks(w.Side, true, "Grip") is [0];
+        bool lineThin = false, lineGone = true;
+        for (int i = 0; i < 3 && !lineThin && lineGone; i++)
+        {
+            if (i > 0) { SendMouse(w, edgeAt.X, edgeAt.Y); Pump(100); }
+            SendMouse(w, 700, 400); Until(() => (lineThin = w.SideEdge.Opacity is < 0.9 and > 0) || w.SideEdge.Opacity == 0, 2000);
+            lineGone = Until(() => w.SideEdge.Opacity == 0, 2000);
+        }
+        Check("境目に合わせると同じ場所の線がすぐ明るくなり、離れると薄れて戻る", lineOff && lineOn && same && lineThin && lineGone, $"{lineOff} {lineOn} {same} {lineThin} {lineGone}");
         w.Close();
     }
     /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>
