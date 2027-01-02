@@ -15,6 +15,8 @@ public sealed class Settings
     public bool Sidebar { get; set; } = true;
     public bool ViewSidebar { get; set; }
     public bool TopBarPinned { get; set; }
+    /// <summary>フォルダ一覧の幅。窓が狭い間は、これより狭く見せることがある。</summary>
+    public double SideWidth { get; set; } = 280;
     public bool ShowInfo { get; set; }
     /// <summary>写真に重ねる撮影情報。</summary>
     public bool ShowExif { get; set; } = true;
@@ -92,6 +94,7 @@ public sealed class Settings
         static double Or(double v, double min, double max, double other) => v >= min && v <= max ? v : other;
         RowHeight = Or(RowHeight, 1, 1e6, d.RowHeight);
         Gap = Or(Gap, 0, 1000, d.Gap);
+        SideWidth = Or(SideWidth, 1, 1e5, d.SideWidth);
         Width = Or(Width, 1, 1e5, d.Width);
         Height = Or(Height, 1, 1e5, d.Height);
         Left = Or(Left, -1e6, 1e6, double.NaN);

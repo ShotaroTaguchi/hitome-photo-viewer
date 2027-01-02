@@ -9,6 +9,7 @@
       <!-- サイドバー。固定していないときは隠しておき、マウスが左端に触れたときだけ写真に重ねて出す -->
       <Border x:Name="Side" Width="280" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" HorizontalAlignment="Left" Panel.ZIndex="3">
       <Border.RenderTransform><TranslateTransform x:Name="SideShift"/></Border.RenderTransform>
+      <Grid>
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Height="48" Margin="20,0,8,0">
           <Button x:Name="PinBtn" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" FontSize="14" Click="Pin_Click"/>
@@ -59,6 +60,11 @@
         </Border>
         </Grid>
       </DockPanel>
+      <!-- 右端をつかんで幅を変える。スクロールバーを押しにくくしないよう、半分以上は外側に出す -->
+      <Thumb x:Name="SideEdge" Width="8" Margin="0,0,-5,0" HorizontalAlignment="Right" Cursor="SizeWE">
+        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"/></ControlTemplate></Thumb.Template>
+      </Thumb>
+      </Grid>
       </Border>
 
       <Grid Grid.Column="1">
