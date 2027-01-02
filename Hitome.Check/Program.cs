@@ -808,7 +808,7 @@ static class Program
             return [.. Enumerable.Range(0, 8).Where(k => (row[k] & 0xFFFFFF) == want).Select(k => right ? 7 - k : k)];
         }
         string Put(int[] x) => "[" + string.Join(" ", x) + "]";
-        var lines = (Marks(w.Side, true, "Track"), Marks(w.ListInfo, false, "Track"));
+        var lines = (Marks(w.Side, true, "Edge"), Marks(w.ListInfo, false, "Edge"));
         Check("左右のパネルと写真の境目に、細い線がいつも出ている", lines.Item1 is [0] && lines.Item2 is [0], $"左 {Put(lines.Item1)} 右 {Put(lines.Item2)} 倍率 {dots}");
         Shot(w, "113-lines"); w.SetTheme(ThemeChoice.Light); Shot(w, "114-lines-light"); w.SetTheme(ThemeChoice.Dark);
         w.Search.Text = "ない写真"; Pump(600); Shot(w, "115-lines-empty"); w.Search.Text = ""; Pump(500); w.UpdateLayout();

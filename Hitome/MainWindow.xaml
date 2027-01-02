@@ -8,7 +8,7 @@
 
       <!-- サイドバー。固定していないときは隠しておき、マウスが左端に触れたときだけ写真に重ねて出す -->
       <!-- パネルと写真は同じ黒なので、境目に細い線をいつも引く。0.6は、どの倍率でもほぼ画面の1点になる太さ -->
-      <Border x:Name="Side" Width="280" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Track}" BorderThickness="0,0,0.6,0" HorizontalAlignment="Left" Panel.ZIndex="3">
+      <Border x:Name="Side" Width="280" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0.6,0" HorizontalAlignment="Left" Panel.ZIndex="3">
       <Border.RenderTransform><TranslateTransform x:Name="SideShift"/></Border.RenderTransform>
       <Grid>
       <DockPanel>
@@ -111,7 +111,7 @@
 
         <Grid x:Name="ListArea" Grid.Row="1">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <Border x:Name="ListInfo" Grid.Column="2" Width="290" BorderBrush="{DynamicResource Track}" BorderThickness="0.6,0,0,0" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
+          <Border x:Name="ListInfo" Grid.Column="2" Width="290" BorderBrush="{DynamicResource Edge}" BorderThickness="0.6,0,0,0" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
             <Grid>
               <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ListInfoPanel" Margin="22,72,22,20"/></ScrollViewer>
               <!-- つかむ所はパネルの内側に取り、隣のスクロールバーとは重ねない -->
@@ -149,7 +149,7 @@
           <WrapPanel x:Name="ExifGear"/>
         </StackPanel>
       </Border>
-      <Border x:Name="Info" Grid.Column="1" Width="290" BorderBrush="{DynamicResource Track}" BorderThickness="0.6,0,0,0" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
+      <Border x:Name="Info" Grid.Column="1" Width="290" BorderBrush="{DynamicResource Edge}" BorderThickness="0.6,0,0,0" HorizontalAlignment="Right" Background="{DynamicResource Panel}" Visibility="Collapsed">
         <Grid>
           <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="InfoPanel" Margin="22,72,22,20"/></ScrollViewer>
           <Thumb x:Name="InfoEdge" Style="{StaticResource EdgeThumb}" Width="10" Margin="-2.6,0,0,0" HorizontalAlignment="Left" Cursor="SizeWE"/>
