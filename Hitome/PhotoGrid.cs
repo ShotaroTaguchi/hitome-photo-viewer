@@ -151,8 +151,11 @@ sealed class PhotoGrid : FrameworkElement
         _groups = groups;
         _hover = -1;
         _current = cur == null ? -1 : IndexOf(cur);
+        double rest = _animating && !toTop ? _target - _offset : 0;
         Layout();
         Restore(mark);
+        // 読み込み中などに写真が増減しても、スクロールをその場で止めない
+        if (rest != 0) (_target, _mark) = (Math.Clamp(_offset + rest, 0, MaxOffset), null);
         Pointed?.Invoke();
     }
 
