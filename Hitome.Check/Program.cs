@@ -64,6 +64,7 @@ static class Program
         else if (part == "pins") Pins(photos);
         else if (part == "wheel") Wheel(photos);
         else if (part == "fast") Fast(args[0]);
+        else if (part == "trash") Trash(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -1687,6 +1688,133 @@ static class Program
     }
 
     /// <summary>更新の判定と入れ替え。GitHubにはつながない。</summary>
+    /// <summary>ゴミ箱への移動。確認用に写した写真だけを動かし、最後に全部元へ戻す。</summary>
+    static void Trash(string photos)
+    {
+        Console.WriteLine("-- ゴミ箱への移動");
+        var root = Path.Combine(_work, "trash");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        string a = Path.Combine(root, "A"), b = Path.Combine(root, "B");
+        Directory.CreateDirectory(a); Directory.CreateDirectory(b);
+        var from = Directory.EnumerateFiles(photos, "*.jpg", SearchOption.AllDirectories).Where(f => !f.Contains("broken")).Order().Take(5).ToArray();
+        for (int i = 0; i < 5; i++) File.Copy(from[i], Path.Combine(i < 4 ? a : b, $"p{i}.jpg"));
+        File.WriteAllText(Path.Combine(a, "p1.ARW"), "raw");
+        var w = Open();
+        w.AddRoots([root]); Until(() => !w.Busy, 60000);
+        w.SetView(SortMode.Name, GroupMode.None); w.UpdateLayout();
+        string Names() => string.Join(" ", w.Photos.Items.Select(p => p.Name[..2]));
+        int Files() => Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length;
+        void CtrlZ() { var k = new byte[256]; k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); }
+        void Del() => Key(w, System.Windows.Input.Key.Delete);
+        string Said() => string.Join(" ", w.ToastPanel.Children.Cast<FrameworkElement>().Select(c => c is Border x ? ((TextBlock)x.Child).Text : ((TextBlock)c).Text));
+        void Click(Button x) { x.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(300); }
+        void Flip() { w.TrashOpt.IsChecked = !w.TrashOpt.IsChecked; w.TrashOpt.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(300); }
+        bool Offered(ContextMenu m) { m.IsOpen = true; Pump(150); bool on = m.Items.OfType<MenuItem>().Single(x => (string)x.Header == "ゴミ箱に移動").Visibility == Visibility.Visible; m.IsOpen = false; Pump(100); return on; }
+
+        // 許可するまで
+        w.Photos.Current = 0;
+        Del(); Pump(400);
+        Check("最初はオフで、Deleteもメニューも出ない", Files() == 5 && !Offered(w.Photos.ContextMenu) && !Offered(w.View.ContextMenu));
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "91-trash-off");
+        Flip();
+        Check("オンにすると、先に確認を出す", w.AskTrash.IsVisible && !w.Look.IsOpen && !Settings.Load().AllowTrash);
+        Shot(w, "92-trash-ask");
+        Del(); Key(w, System.Windows.Input.Key.Right); Pump(200);
+        Check("確認の裏では、キーが効かない", w.AskTrash.IsVisible && Files() == 5 && w.Photos.Current == 0);
+        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "92-trash-ask-small");
+        var at = w.AskYesBtn.TranslatePoint(new(w.AskYesBtn.ActualWidth, w.AskYesBtn.ActualHeight), (FrameworkElement)w.Content);
+        Check("小さい窓でも、ボタンが収まる", at.X < w.ActualWidth && at.Y < ((FrameworkElement)w.Content).ActualHeight, at);
+        w.Width = 1360; w.Height = 860; Pump(200);
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
+        Check("Escならオフのまま設定に戻る", !w.AskTrash.IsVisible && w.Look.IsOpen && w.TrashOpt.IsChecked == false && !Settings.Load().AllowTrash);
+        Flip(); Click(w.AskNoBtn);
+        Check("キャンセルでもオフのまま", w.TrashOpt.IsChecked == false && !Settings.Load().AllowTrash);
+        Flip(); Click(w.AskYesBtn);
+        Check("許可するとオンになり、保存される", w.Look.IsOpen && w.TrashOpt.IsChecked == true && Settings.Load().AllowTrash);
+        PanelShot(w, "93-trash-on");
+        w.Look.IsOpen = false; Pump(300);
+        Check("メニューに出る", Offered(w.Photos.ContextMenu) && Offered(w.View.ContextMenu));
+        w.Photos.ContextMenu.IsOpen = true; Pump(300); MenuShot(w.Photos.ContextMenu, "94-trash-menu"); w.Photos.ContextMenu.IsOpen = false; Pump(200);
+
+        // 一覧
+        w.Photos.Focus(); w.Photos.Current = -1;
+        Del(); Pump(400);
+        Check("写真を選んでいなければ、何も起きない", Files() == 5);
+        w.Photos.Current = 1;
+        long size = new FileInfo(Path.Combine(a, "p1.jpg")).Length; var time = File.GetLastWriteTimeUtc(Path.Combine(a, "p1.jpg"));
+        Del(); Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(300);
+        Check("続けて押しても、移すのは1枚だけ", Files() == 4 && Names() == "p0 p2 p3 p4" && !File.Exists(Path.Combine(a, "p1.jpg")), Names());
+        Check("次の写真を選び、戻し方を案内する", w.Photos.Current == 1 && Said() == "ゴミ箱に移動しました Ctrl+Z 元に戻す", Said());
+        Check("同じ名前のRAWは残る", File.Exists(Path.Combine(a, "p1.ARW")));
+        Shot(w, "95-trash-toast");
+        Pump(2500); Until(() => !w.Busy, 20000);
+        Check("調べ直しても、写真は戻ってこない", Names() == "p0 p2 p3 p4", Names());
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(100);
+        var back = new FileInfo(Path.Combine(a, "p1.jpg"));
+        Check("Ctrl+Zで、同じ場所に同じ写真が戻る", Names() == "p0 p1 p2 p3 p4" && back.Exists && back.Length == size && back.LastWriteTimeUtc == time && w.Photos.Current == 1, Names());
+
+        // 1枚表示
+        w.OpenViewer(2); Until(() => w.View.ScreenReady);
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(300);
+        Check("1枚表示では次の写真へ進む", w.ViewerOpen && w.ViewName.Text == "p3.jpg" && Files() == 4, w.ViewName.Text);
+        w.Step(1); Until(() => w.View.ScreenReady);
+        Del(); Until(() => w.Photos.Items.Count == 3, 10000); Pump(300);
+        Check("最後の写真なら前へ戻る", w.ViewerOpen && w.ViewName.Text == "p3.jpg" && Files() == 3, w.ViewName.Text);
+        CtrlZ(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        Check("戻すと、その写真を表示する", w.ViewName.Text == "p4.jpg", w.ViewName.Text);
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(200);
+        Check("続けて戻せる", w.ViewName.Text == "p2.jpg" && Files() == 5, w.ViewName.Text);
+        w.CloseViewer();
+        w.GoToFolder(b); w.OpenViewer(0); Until(() => w.View.ScreenReady);
+        Del(); Until(() => !w.ViewerOpen, 10000); Pump(200);
+        Check("最後の1枚を移したら、一覧に戻る", !w.ViewerOpen && Files() == 4);
+        CtrlZ(); Until(() => Files() == 5, 10000); Pump(200);
+
+        // 並べ替えと混ぜる
+        w.FolderList.SelectedIndex = 0; Pump(100);
+        string Order() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().First(r => r.IsRoot).Children.Select(r => r.Name));
+        w.Photos.Current = 0;
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        w.FolderList.UpdateLayout(); w.MoveFolder(b, 0);
+        bool moved = Order() == "B A";
+        CtrlZ(); Pump(300);
+        Check("最後にした並べ替えから戻す", moved && Order() == "A B" && Files() == 4, Order());
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(200);
+        Check("その次に、写真を戻す", Files() == 5);
+
+        // うまくいかないとき
+        w.Photos.Current = 0;
+        var first = Path.Combine(a, "p0.jpg");
+        using (File.Open(first, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Del(); Until(() => Said() == "ゴミ箱に移動できませんでした", 15000);
+            Check("ほかのソフトが使っている写真は、残して知らせる", File.Exists(first) && w.Photos.Items.Count == 5 && Said() == "ゴミ箱に移動できませんでした", Said());
+        }
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        File.WriteAllText(first, "別のファイル");
+        var bin = w.NextRestore!;
+        CtrlZ(); Until(() => Said() == "元に戻せませんでした", 10000);
+        Check("同じ名前のファイルができていたら、上書きしない", File.ReadAllText(first) == "別のファイル" && Said() == "元に戻せませんでした", Said());
+        File.Delete(first); RecycleBin.Restore(bin, first); // 確認用の写真を、ゴミ箱に残さない
+        Check("ゴミ箱に控えも残らない", File.Exists(first) && !File.Exists(bin) && !File.Exists(Path.Combine(Path.GetDirectoryName(bin)!, "$I" + Path.GetFileName(bin)[2..])));
+        var unc = @"\\localhost\" + first[0] + "$" + Path.Combine(a, "p2.jpg")[2..];
+        if (File.Exists(unc)) Check("ゴミ箱のない場所では、消さずに残す", !RecycleBin.Move(unc).GetAwaiter().GetResult().Ok && File.Exists(unc));
+        else Console.WriteLine("SKIP ゴミ箱のない場所(ネットワーク)を用意できない");
+
+        // オフに戻す
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300); Flip();
+        Check("オフは確認なしで、すぐ効く", !w.AskTrash.IsVisible && !Settings.Load().AllowTrash && !Offered(w.Photos.ContextMenu));
+        w.Look.IsOpen = false; w.Close();
+    }
+    static void MenuShot(ContextMenu m, string name)
+    {
+        var r = new RenderTargetBitmap((int)(m.ActualWidth * 1.5), (int)(m.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+        r.Render(m);
+        var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r));
+        using var fs = File.Create(Path.Combine(_work, name + ".png")); e.Save(fs);
+    }
+
     static void Update(string photos)
     {
         Console.WriteLine("-- 更新");

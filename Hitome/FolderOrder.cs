@@ -20,7 +20,8 @@ public partial class MainWindow
     }
 
     readonly FolderOrders _orders;
-    readonly Stack<Dictionary<string, List<string>>> _orderUndo = new();
+    /// <summary>Ctrl+Zで戻せるもの。並び替える前の順番か、ゴミ箱に移した写真。新しいものから戻す。</summary>
+    readonly Stack<object> _undo = new();
     FolderDrag? _drag;
     bool _altUsed;
     readonly DispatcherTimer _dragScroll = new() { Interval = TimeSpan.FromMilliseconds(15) };
@@ -61,7 +62,7 @@ public partial class MainWindow
     /// <summary>並び順を変え、Ctrl+Zで戻せるようにする。</summary>
     void ChangeOrder(Action change)
     {
-        _orderUndo.Push(_orders.Copy());
+        _undo.Push(_orders.Copy());
         change();
         ShowOrder();
     }
@@ -74,9 +75,12 @@ public partial class MainWindow
         if (_s.Group == GroupMode.Folder && !_s.Tile) Refresh(false);
     }
 
-    bool UndoOrder()
+    bool Undo()
     {
-        if (!_orderUndo.TryPop(out var before)) return false;
+        if (_trashing) return true;
+        if (!_undo.TryPop(out var last)) return false;
+        if (last is Trashed t) { _ = Restore(t); return true; }
+        var before = (Dictionary<string, List<string>>)last;
         bool focused = FolderList.IsKeyboardFocusWithin;
         _orders.Restore(before);
         ShowOrder();
@@ -94,7 +98,13 @@ public partial class MainWindow
         string Map(string path) => Library.IsUnder(path, from) ? to + path[from.Length..] : path;
         _rules.Rename(from, to);
         _orders.Rename(from, to);
-        foreach (var before in _orderUndo) FolderOrders.Rename(before, from, to);
+        var undo = _undo.Reverse().Select(u => u is Trashed t ? t with { Photo = t.Photo.Moved(from, to) } : u).ToArray();
+        _undo.Clear();
+        foreach (var u in undo)
+        {
+            if (u is Dictionary<string, List<string>> before) FolderOrders.Rename(before, from, to);
+            _undo.Push(u);
+        }
         var open = _expanded.Select(Map).ToArray();
         _expanded.Clear();
         _expanded.UnionWith(open);

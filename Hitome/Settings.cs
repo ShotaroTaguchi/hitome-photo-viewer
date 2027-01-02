@@ -42,6 +42,8 @@ public sealed class Settings
     public double Width { get; set; } = 1280;
     public double Height { get; set; } = 800;
     public bool Maximized { get; set; }
+    /// <summary>写真をゴミ箱に移すことを許可する。</summary>
+    public bool AllowTrash { get; set; }
     /// <summary>新しい版があるかを、起動したときに確かめる。</summary>
     public bool CheckUpdates { get; set; } = true;
     /// <summary>前回動かした版。1.13までの設定には書かれていない。</summary>

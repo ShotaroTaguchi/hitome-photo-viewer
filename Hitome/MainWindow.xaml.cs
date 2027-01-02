@@ -149,7 +149,7 @@ public partial class MainWindow : Window
         _idle.Tick += (_, _) => { if (Look.IsOpen || ZoomSlider.IsMouseCaptureWithin) return; if (!Chrome.IsMouseOver || !IsActive || Mouse.DirectlyOver == View) FadeChrome(false); };
         PreviewMouseWheel += (_, e) =>
         {
-            if (Updated.IsVisible) return;
+            if (CardOpen) { e.Handled = AskTrash.IsVisible; return; }
             bool size = Keyboard.Modifiers == ModifierKeys.Control, gap = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
             if (!size && (ViewerOpen || !gap)) return;
             // 一覧と1枚表示をまたいだ直後は、回し続けている勢いで拡大や縮小まで進まないよう、いったん止まるのを待つ
@@ -321,6 +321,9 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>画面の中央に、更新のお知らせか確認を出している。</summary>
+    bool CardOpen => Updated.IsVisible || AskTrash.IsVisible;
+
     void Updated_Close(object sender, RoutedEventArgs e) => Updated.Visibility = Visibility.Collapsed;
     void Changes_Click(object sender, RoutedEventArgs e)
     {
@@ -478,6 +481,7 @@ public partial class MainWindow : Window
         (_s.Theme switch { ThemeChoice.Light => LightOpt, ThemeChoice.Auto => AutoOpt, _ => DarkOpt }).IsChecked = true;
         SyncSize();
         var button = ViewerOpen ? ViewLookBtn : LookBtn;
+        TrashOpt.IsChecked = _s.AllowTrash;
         UpdateOpt.IsChecked = _s.CheckUpdates;
         AboutText.Text = $"Hitome {Updater.Current}";
         ShowCheckBtn();
@@ -769,7 +773,7 @@ public partial class MainWindow : Window
     /// <summary>画面の端に触れたら、隠してあるメニューやフォルダ一覧を引き出す。</summary>
     internal void PointerMoved(Point p, bool pressed)
     {
-        if (Updated.IsVisible) return; // お知らせの裏で、バーや一覧を動かさない
+        if (CardOpen) return; // お知らせの裏で、バーや一覧を動かさない
         if (ViewerOpen && (p - _lastMouse).Length >= 3) { _lastMouse = p; FadeChrome(true); }
         if (p.Y <= (_full ? 3 : 8) && !(ViewerOpen && pressed)) ShowBar(true);
         // 左端は、通り過ぎただけでは出さず、一瞬止まったら出す
@@ -933,7 +937,16 @@ public partial class MainWindow : Window
         m.Items.Add(exif);
         m.Items.Add(info);
         m.Items.Add(new Separator());
-        m.Opened += (_, _) => (exif.IsChecked, info.IsChecked) = (exifOn(), _s.ShowInfo);
+        // 開いている間に一覧が変わっても、別の写真を移さないよう、開いたときの写真を覚えておく
+        Photo? chosen = null;
+        var trash = Item("ゴミ箱に移動", () => _ = MoveToTrash(chosen), "Delete");
+        var line = new Separator();
+        m.Opened += (_, _) =>
+        {
+            (exif.IsChecked, info.IsChecked) = (exifOn(), _s.ShowInfo);
+            chosen = Target;
+            trash.Visibility = line.Visibility = _s.AllowTrash ? Visibility.Visible : Visibility.Collapsed;
+        };
         m.Items.Add(Item("エクスプローラーで表示", Reveal, "Ctrl+E"));
         m.Items.Add(Item("既定のアプリで開く", () => { if (Target is { } p) Launch(p.Path); }));
         m.Items.Add(new Separator());
@@ -942,6 +955,8 @@ public partial class MainWindow : Window
         m.Items.Add(new Separator());
         m.Items.Add(Item("このフォルダだけを表示", () => { if (Target is { } p) GoToFolder(p.Dir); }));
         m.Items.Add(new Separator());
+        m.Items.Add(trash);
+        m.Items.Add(line);
         m.Items.Add(Item("設定…", () => OpenLook(PlacementMode.MousePoint)));
         return m;
     }
@@ -1285,8 +1300,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>メニューの上にいるか、メニューから開いたものを使っている間は隠さない。</summary>
-    bool BarInUse => ViewerOpen ? Look.IsOpen || (Mouse.Captured is System.Windows.Media.Visual c && ViewBar.IsAncestorOf(c)) || (PointerIn is { } q ? q.Y < ViewBar.ActualHeight + 16 : InTitleBar(CursorAt())) : Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
-        || (PointerIn is { } p ? p.Y < TopBar.ActualHeight + 16 : InTitleBar(CursorAt()));
+    bool BarInUse => AskTrash.IsVisible || (ViewerOpen ? Look.IsOpen || (Mouse.Captured is System.Windows.Media.Visual c && ViewBar.IsAncestorOf(c)) || (PointerIn is { } q ? q.Y < ViewBar.ActualHeight + 16 : InTitleBar(CursorAt())) : Look.IsOpen || _viewMenu?.IsOpen == true || Search.IsKeyboardFocusWithin || (Mouse.Captured is System.Windows.Media.Visual v && TopBar.IsAncestorOf(v))
+        || (PointerIn is { } p ? p.Y < TopBar.ActualHeight + 16 : InTitleBar(CursorAt())));
 
     /// <summary>固定していないメニューを、上端から引き出す(しまう)。</summary>
     internal void ShowBar(bool on, bool animate = true)
@@ -1443,12 +1458,19 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (AskTrash.IsVisible && e.Key != Key.System)
+        {
+            if (e.Key == Key.Escape) CloseAsk(false); else if (e.Key == Key.Enter && !e.IsRepeat) CloseAsk(true);
+            e.Handled = true;
+            return;
+        }
         if (FolderMoving) { if (e.Key == Key.Escape) EndDrag(); e.Handled = true; return; } // 並び替えの途中は、Escでやめるだけ
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (e.Key == Key.F11) { ToggleFull(); e.Handled = true; return; }
         if (e.Key == Key.F5) { _loader.Retry(); Photos.Exifs.Retry(); Photos.QueueRedraw(); _lib.Reload(); e.Handled = true; return; }
-        if (ctrl && e.Key == Key.Z && !Search.IsKeyboardFocusWithin && UndoOrder()) { e.Handled = true; return; }
+        if (ctrl && e.Key == Key.Z && !Search.IsKeyboardFocusWithin && Undo()) { e.Handled = true; return; }
         if (ctrl && e.Key == Key.F && ViewerOpen) CloseViewer(); // 検索は一覧で行う
+        if (!Search.IsKeyboardFocusWithin && TrashByKey(e)) { e.Handled = true; return; }
         if (ViewerOpen)
         {
             e.Handled = true;

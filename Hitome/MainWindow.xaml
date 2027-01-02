@@ -193,6 +193,20 @@
       </Border>
     </Grid>
 
+    <!-- 写真のファイルを動かせるようにする前に、一度だけ確かめる -->
+    <Grid x:Name="AskTrash" Background="#99000000" Visibility="Collapsed">
+      <Border Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="28,24,28,20" MaxWidth="480" Margin="24" VerticalAlignment="Center">
+        <StackPanel>
+          <TextBlock Text="ゴミ箱への移動を許可しますか？" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,12"/>
+          <TextBlock TextWrapping="Wrap" LineHeight="21" Text="右クリックや Delete キーで、写真をゴミ箱に移動できるようになります。移動した写真は、Ctrl+Z やWindowsのゴミ箱から元に戻せます。"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="AskNoBtn" Style="{StaticResource Btn}" Foreground="{DynamicResource Sub}" Content="キャンセル" Click="AskTrash_No" Margin="0,0,8,0"/>
+            <Button x:Name="AskYesBtn" Style="{StaticResource Btn}" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" MinWidth="96" Content="許可する" Click="AskTrash_Yes"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+
     <!-- 見た目の調整。動かすと、後ろの一覧にすぐ反映される -->
     <Popup x:Name="Look" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
       <Border Background="{DynamicResource Pop}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="16" Width="272">
@@ -207,6 +221,10 @@
               <RadioButton x:Name="AutoOpt" Style="{StaticResource Segment}" Content="自動" ToolTip="Windowsの設定に合わせる" Click="Theme_Click"/>
             </UniformGrid>
           </Border>
+          <DockPanel Margin="0,12,0,-4">
+            <CheckBox x:Name="TrashOpt" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="TrashOpt_Click"/>
+            <TextBlock Text="ゴミ箱への移動を許可" VerticalAlignment="Center"/>
+          </DockPanel>
           <DockPanel Margin="0,12,0,-4">
             <CheckBox x:Name="UpdateOpt" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="UpdateOpt_Click"/>
             <TextBlock Text="起動時に更新を確認" VerticalAlignment="Center"/>

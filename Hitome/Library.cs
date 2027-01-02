@@ -131,6 +131,20 @@ sealed class Library : IDisposable
         }
     }
 
+    /// <summary>写真をゴミ箱に移した。続いている走査の結果にはまだ載っているので、出さずに調べ直す。</summary>
+    public void Forget(Photo p)
+    {
+        lock (_publish) { _renames++; _known.TryRemove(p.Path, out _); }
+        RescanSoon();
+    }
+
+    /// <summary>ゴミ箱から戻した。</summary>
+    public void Remember(Photo p)
+    {
+        lock (_publish) { _renames++; _known[p.Path] = p; }
+        RescanSoon();
+    }
+
     /// <summary>名前が変わったのはフォルダか。続けて変えると、知らせが届くころには新しい名前もないことがあるので、元の名前の下に写真があったかも見る。</summary>
     bool WasFolder(string from, string to) => Directory.Exists(to)
         || (!File.Exists(to) && _known.Values.Any(p => p.Path.Length > from.Length && IsUnder(p.Path, from)));
