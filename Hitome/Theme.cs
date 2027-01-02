@@ -32,7 +32,6 @@ static class Theme
         ("Knob",      "#E6E6E6",   "#484848"),
         ("Grip",      "#6A6A6A",   "#ADADAD"),
         ("GripHot",   "#9A9A9A",   "#7D7D7D"),
-        ("Lane",      "#10FFFFFF", "#0E000000"), // スクロールバーなどの通る道。タイルでは写真に重なるので、透かす
     ];
 
     public static bool IsLight { get; private set; }

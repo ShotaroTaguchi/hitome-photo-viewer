@@ -679,7 +679,7 @@ static class Program
         var scroll = Part<ScrollViewer>(w.FolderList)!;
         var bar = (System.Windows.Controls.Primitives.ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
         var track = (System.Windows.Controls.Primitives.Track)bar.Template.FindName("PART_Track", bar);
-        Check("収まっているときは、道だけを出す", bar.IsVisible && !track.Thumb.IsVisible && scroll.ScrollableHeight == 0);
+        Check("収まっているときは、つまみを出さない", bar.IsVisible && !track.Thumb.IsVisible && scroll.ScrollableHeight == 0);
         Shot(w, "104-edge");
         w.SetTheme(ThemeChoice.Light); Shot(w, "105-edge-light"); w.SetTheme(ThemeChoice.Dark);
         w.ToggleTile(); Shot(w, "106-edge-tile"); w.ToggleTile();
@@ -688,6 +688,14 @@ static class Program
         while (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Children.Count > 0 && !r.Expanded && r.Path != null) is { } shut) w.Toggle(shut);
         w.Height = 480; Pump(300); w.UpdateLayout();
         Check("収まらなくなってもつまみが出るだけで、行の幅は変わらない", track.Thumb.IsVisible && scroll.ScrollableHeight > 50 && Row0().ActualWidth == before, $"{before} {scroll.ScrollableHeight:0}");
+        var photoTrack = (System.Windows.Controls.Primitives.Track)w.Bar.Template.FindName("PART_Track", w.Bar);
+        double few = track.Thumb.ActualHeight, many = photoTrack.Thumb.ActualHeight;
+        w.Height = 700; Pump(300); w.UpdateLayout(); // 少しだけはみ出す高さ。前は、ここでつまみがとても長くなった
+        Check("つまみの長さは、量や窓の高さで変わらず、左右で同じ", track.Thumb.IsVisible && few == 76 && many == 76 && track.Thumb.ActualHeight == 76, $"{few} {many} {track.Thumb.ActualHeight} / はみ出し {scroll.ScrollableHeight:0}");
+        Shot(w, "109-edge-long");
+        scroll.ScrollToBottom(); Pump(80); w.UpdateLayout();
+        Check("いちばん下まで送ると、つまみも下の端に着く", Near(track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y, track.ActualHeight), $"{track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y:0.0} / {track.ActualHeight:0.0}");
+        scroll.ScrollToTop(); w.Height = 480; Pump(300); w.UpdateLayout();
         double barEnd = bar.TranslatePoint(new(bar.ActualWidth, 0), w).X, edgeStart = w.SideEdge.TranslatePoint(new(0, 0), w).X;
         // つかむ位置から上下左右へ動かす
         void Pull(FrameworkElement what, Point at, double dx, double dy)

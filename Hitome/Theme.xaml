@@ -116,25 +116,19 @@
     </Setter>
   </Style>
   <Style TargetType="ScrollBar">
-    <Style.Resources>
-      <!-- 枚数が多くてもつまみが小さくなりすぎないようにする -->
-      <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">88</sys:Double>
-    </Style.Resources>
     <Setter Property="Width" Value="14"/>
     <Setter Property="MinWidth" Value="14"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ScrollBar">
-          <Grid>
-            <Border Background="{DynamicResource Lane}" CornerRadius="3" Width="6" HorizontalAlignment="Center"/>
-            <Track x:Name="PART_Track" IsDirectionReversed="True">
-              <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource Page}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
-              <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource Page}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
-              <Track.Thumb><Thumb x:Name="t" Style="{StaticResource Thumb}"/></Track.Thumb>
-            </Track>
-          </Grid>
+          <!-- ViewportSizeをNaNにすると、中身の量で伸び縮みせず、つまみの長さが固定になる -->
+          <Track x:Name="PART_Track" IsDirectionReversed="True" ViewportSize="NaN">
+            <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource Page}" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+            <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource Page}" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+            <Track.Thumb><Thumb x:Name="t" Style="{StaticResource Thumb}" Height="76"/></Track.Thumb>
+          </Track>
           <ControlTemplate.Triggers>
-            <!-- 全部収まっていて動かすものがないときは、道だけを残す -->
+            <!-- 全部収まっていて動かすものがないときは、つまみを出さない -->
             <Trigger Property="Maximum" Value="0"><Setter TargetName="t" Property="Visibility" Value="Hidden"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
