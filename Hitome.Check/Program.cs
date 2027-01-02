@@ -356,7 +356,9 @@ static class Program
         Shot(w, "21-light-tile");
         w.SetGap(0);
         Check("線なし", w.GapLabel.Text == "なし");
-        w.SetGap(2);
+        w.SetGap(7); w.ToggleTile();
+        bool same = w.Photos.LineWidth == 7 && w.GapLabel.Text == "7 px"; w.SetGap(2); w.ToggleTile();
+        Check("線の太さは、通常の並びとタイルで共通", same && w.Photos.LineWidth == 2 && w.GapLabel.Text == "2 px", w.GapLabel.Text);
 
         // 大きさを上げ切って戻しても、見ている写真が変わらない
         Point mid = new(w.Photos.ActualWidth * 0.45, w.Photos.ActualHeight * 0.5);
@@ -416,7 +418,7 @@ static class Program
         w.Look.IsOpen = false;
         w.SetTheme(ThemeChoice.Light);
         w.Close();
-        Check("設定を保存", Settings.Load() is { Theme: ThemeChoice.Light, TileGap: 2 });
+        Check("設定を保存", Settings.Load() is { Theme: ThemeChoice.Light, Gap: 2 });
     }
 
     /// <summary>マウスがそこへ動いたものとして扱う。</summary>

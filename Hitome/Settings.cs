@@ -28,9 +28,8 @@ public sealed class Settings
     public bool GridExif { get; set; }
     /// <summary>正方形のタイルで敷き詰める。</summary>
     public bool Tile { get; set; }
-    /// <summary>写真を区切る線の太さ。通常の並びとタイルで別々に覚える。</summary>
+    /// <summary>写真を区切る線の太さ。通常の並びとタイルで共通。</summary>
     public double Gap { get; set; } = 4;
-    public double TileGap { get; set; } = 2;
     public ThemeChoice Theme { get; set; } = ThemeChoice.Dark;
     /// <summary>フォルダの表示可否。書かれていないフォルダは、いちばん近い上位の指定に従う。</summary>
     public Dictionary<string, bool> FolderRules { get; set; } = [];
@@ -98,7 +97,6 @@ public sealed class Settings
         static double Or(double v, double min, double max, double other) => v >= min && v <= max ? v : other;
         RowHeight = Or(RowHeight, 1, 1e6, d.RowHeight);
         Gap = Or(Gap, 0, 1000, d.Gap);
-        TileGap = Or(TileGap, 0, 1000, d.TileGap);
         Width = Or(Width, 1, 1e5, d.Width);
         Height = Or(Height, 1, 1e5, d.Height);
         Left = Or(Left, -1e6, 1e6, double.NaN);

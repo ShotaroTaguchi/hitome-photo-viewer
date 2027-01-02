@@ -457,8 +457,7 @@ public partial class MainWindow : Window
     internal void SetGap(double v)
     {
         v = Math.Clamp(Math.Round(v), 0, GapSlider.Maximum);
-        if (_s.Tile) _s.TileGap = v; else _s.Gap = v;
-        Photos.LineWidth = v;
+        _s.Gap = Photos.LineWidth = v;
         GapSlider.Value = v;
         GapLabel.Text = v == 0 ? "なし" : $"{v:0} px";
     }
@@ -916,7 +915,7 @@ public partial class MainWindow : Window
     void ApplyTile()
     {
         Photos.Tile = _s.Tile;
-        SetGap(_s.Tile ? _s.TileGap : _s.Gap);
+        SetGap(_s.Gap);
         SyncSize();
         Grid.SetColumnSpan(Photos, _s.Tile ? 2 : 1); // タイルではスクロールバーを写真の上に重ねる
         Mark(TileBtn, _s.Tile);
