@@ -1236,8 +1236,8 @@ static class Program
             double wide = w.Photos.ActualWidth;
             MoveMouse(w, 300, 300); MoveMouse(w, 2, 300); MoveMouse(w, 300, 300); Pump(250);
             Check(at + "通り過ぎただけでは出ない", !w.SideShown);
-            MoveMouse(w, 2, 300); Pump(400);
-            Check(at + "左端に当てると出る", w.SideShown && w.SideShift.X == 0 && w.Photos.ActualWidth == wide, $"写真の幅 {w.Photos.ActualWidth:0}");
+            MoveMouse(w, 2, 300); bool slid = Until(() => w.SideShown && w.SideShift.X == 0, 3000); // 混んでいると、滑り出しもゆっくりになる
+            Check(at + "左端に当てると出る", slid && w.Photos.ActualWidth == wide, $"写真の幅 {w.Photos.ActualWidth:0}");
             Shot(w, full ? "41-side-full" : "40-side");
             MoveMouse(w, 200, 200); Pump(900);
             Check(at + "一覧の上にいる間は残る", w.SideShown);
