@@ -626,12 +626,13 @@ static class Program
         const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
         // つかんだまま順に動かし、そのたびの幅を返す。裏のデスクトップでの捕捉は、並び替えの確認と同じやり方
+        bool byGrip = false;
         double[] Drag(params double[] by)
         {
             Pump(550); w.UpdateLayout();
             var source = PresentationSource.FromVisual(w)!;
             var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
-            var p = w.SideEdge.TranslatePoint(new(4, 400), w);
+            var p = w.SideEdge.TranslatePoint(byGrip ? new(7, w.SideEdge.ActualHeight / 2) : new(12, 120), w);
             mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
             SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
             var widths = by.Select(d => { SendMouse(w, p.X + d, p.Y); Pump(60); w.UpdateLayout(); return w.Side.ActualWidth; }).ToArray();
@@ -668,7 +669,30 @@ static class Program
         Check("重ねて出しているときも変えられ、写真の並びは変わらない", Near(a[1], 310) && kept && w.Photos.ActualWidth == whole, $"{Say(a)} {kept}");
         MoveMouse(w, 700, 400); Pump(900);
         Check("離れると隠れる", !w.SideShown && !w.Side.IsVisible);
-        w.Sidebar_Click(null, null); w.Close();
+        w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
+
+        // 棒はいつも出す。フォルダが多くてスクロールバーが出ても、重ならない
+        byGrip = true; a = Drag(-20, -10); byGrip = false;
+        Check("右端の棒をつかんでも変えられる", Near(a[0], 290) && Near(a[1], 300), Say(a));
+        Drag(10);
+        FrameworkElement Grip() => (FrameworkElement)w.SideEdge.Template.FindName("b", w.SideEdge);
+        T? Part<T>(DependencyObject o) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) { var c = VisualTreeHelper.GetChild(o, i); if ((c as T ?? Part<T>(c)) is { } hit) return hit; }
+            return null;
+        }
+        var scroll = Part<ScrollViewer>(w.FolderList)!;
+        bool alone = scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible && Grip().IsVisible;
+        Shot(w, "104-edge");
+        w.SetTheme(ThemeChoice.Light); Shot(w, "105-edge-light"); w.SetTheme(ThemeChoice.Dark);
+        w.ToggleTile(); Shot(w, "106-edge-tile"); w.ToggleTile();
+        while (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Children.Count > 0 && !r.Expanded && r.Path != null) is { } shut) w.Toggle(shut);
+        w.Height = 480; Pump(300); w.UpdateLayout();
+        var track = Part<System.Windows.Controls.Primitives.Thumb>(Part<System.Windows.Controls.Primitives.ScrollBar>(scroll)!)!;
+        double end = track.TranslatePoint(new(10, 0), w).X, start = Grip().TranslatePoint(new(0, 0), w).X;
+        Shot(w, "107-edge-scroll");
+        Check("棒はいつも出ていて、スクロールバーと重ならない", alone && scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible && Grip().IsVisible && start - end >= 3, $"{alone} {end:0.0} / {start:0.0}");
+        w.Height = 860; w.Close();
         var saved = Settings.Load().SideWidth;
         w = Open(); w.UpdateLayout();
         Check("次に開いたときも同じ幅", Near(saved, 310) && Near(w.Side.ActualWidth, 310), $"{saved:0} {w.Side.ActualWidth:0}");

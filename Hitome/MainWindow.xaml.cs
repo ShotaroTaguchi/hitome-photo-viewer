@@ -630,7 +630,7 @@ public partial class MainWindow : Window
         _syncing = false;
     }
 
-    void Toggle(FolderRow r)
+    internal void Toggle(FolderRow r)
     {
         if (r.Children.Count == 0 || r.Path == null) return;
         if (!_expanded.Remove(r.Path)) _expanded.Add(r.Path);
