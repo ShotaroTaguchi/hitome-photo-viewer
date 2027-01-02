@@ -93,7 +93,7 @@
       </Setter.Value>
     </Setter>
   </Style>
-  <!-- 幅を変える境目。スクロールバーと見間違えないよう、ふだんは見せず、カーソルを合わせたときだけ細い線を出す -->
+  <!-- 幅を変える境目。カーソルを合わせると、いつも引いてある線の上に、少し明るい線を重ねる -->
   <Style x:Key="EdgeThumb" TargetType="Thumb">
     <Setter Property="local:Fade.Idle" Value="True"/>
     <Setter Property="Focusable" Value="False"/>
@@ -101,12 +101,8 @@
       <Setter.Value>
         <ControlTemplate TargetType="Thumb">
           <Border Background="Transparent">
-            <!-- 上から下まで通る線なので、背景になじむ控えめな色にする -->
-            <Border x:Name="b" Background="{DynamicResource Line}" Width="1" HorizontalAlignment="Left" Margin="2,0,0,0"/>
+            <Border Background="{DynamicResource Grip}" Width="0.6" HorizontalAlignment="Left" Margin="2,0,0,0"/>
           </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsDragging" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Track}"/></Trigger>
-          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

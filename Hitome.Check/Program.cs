@@ -791,11 +791,27 @@ static class Program
         w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
         Fades("1枚表示のフォルダ一覧", () => w.Sidebar_Click(null, null), w.Side, () => w.View.ActualWidth);
         w.Sidebar_Click(null, null); w.CloseViewer(); Pump(300); w.UpdateLayout();
+        // 境目の線。画面の点で見て、パネルの端から何点目がその色かを返す
+        double dots = VisualTreeHelper.GetDpi(w).DpiScaleX;
+        int[] Marks(FrameworkElement pane, bool right, string key)
+        {
+            var all = (FrameworkElement)w.Content; w.UpdateLayout();
+            var r = new RenderTargetBitmap((int)Math.Round(all.ActualWidth * dots), (int)Math.Round(all.ActualHeight * dots), 96 * dots, 96 * dots, PixelFormats.Pbgra32); r.Render(all);
+            int from = (int)Math.Round(pane.TranslatePoint(new(right ? pane.ActualWidth : 0, 0), all).X * dots) - (right ? 8 : 0);
+            var row = new int[8]; r.CopyPixels(new Int32Rect(from, (int)(pane.ActualHeight * dots * 0.8), 8, 1), row, 8 * 4, 0);
+            var c = ((SolidColorBrush)Theme.Get(key)).Color; int want = c.R << 16 | c.G << 8 | c.B;
+            return [.. Enumerable.Range(0, 8).Where(k => (row[k] & 0xFFFFFF) == want).Select(k => right ? 7 - k : k)];
+        }
+        string Put(int[] x) => "[" + string.Join(" ", x) + "]";
+        var lines = (Marks(w.Side, true, "Track"), Marks(w.ListInfo, false, "Track"));
+        Check("左右のパネルと写真の境目に、細い線がいつも出ている", lines.Item1 is [0] && lines.Item2 is [0], $"左 {Put(lines.Item1)} 右 {Put(lines.Item2)} 倍率 {dots}");
+        Shot(w, "113-lines"); w.SetTheme(ThemeChoice.Light); Shot(w, "114-lines-light"); w.SetTheme(ThemeChoice.Dark);
+        w.Search.Text = "ない写真"; Pump(600); Shot(w, "115-lines-empty"); w.Search.Text = ""; Pump(500); w.UpdateLayout();
         var edgeAt = w.SideEdge.TranslatePoint(new(4, 300), w);
         SendMouse(w, 700, 400); Pump(300); bool lineOff = w.SideEdge.Opacity == 0;
-        SendMouse(w, edgeAt.X, edgeAt.Y); Pump(30); bool lineOn = w.SideEdge.Opacity == 1; Pump(500); lineOn &= w.SideEdge.Opacity == 1;
+        SendMouse(w, edgeAt.X, edgeAt.Y); Pump(30); bool lineOn = w.SideEdge.Opacity == 1; Pump(500); lineOn &= w.SideEdge.Opacity == 1; bool same = Marks(w.Side, true, "Grip") is [0];
         SendMouse(w, 700, 400); bool lineThin = Until(() => w.SideEdge.Opacity is < 0.9 and > 0, 2000), lineGone = Until(() => w.SideEdge.Opacity == 0, 2000);
-        Check("幅を変える線は、合わせるとすぐ出て、離れると薄れて消える", lineOff && lineOn && lineThin && lineGone, $"{lineOff} {lineOn} {lineThin} {lineGone}");
+        Check("境目に合わせると同じ場所の線がすぐ明るくなり、離れると薄れて戻る", lineOff && lineOn && same && lineThin && lineGone, $"{lineOff} {lineOn} {same} {lineThin} {lineGone}");
         w.Close();
     }
     /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>

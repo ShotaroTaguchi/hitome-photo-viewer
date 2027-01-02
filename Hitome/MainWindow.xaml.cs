@@ -809,7 +809,6 @@ public partial class MainWindow : Window
         Browser.ColumnDefinitions[0].MinWidth = lend && _s.Sidebar ? Side.Width : 0;
         ((Grid)Side.Parent).Children.Remove(Side);
         to.Children.Add(Side);
-        if (lend) Side.BorderThickness = new(0, 0, 1, 0);
     }
 
     /// <summary>左右のパネルの幅の範囲。写真が主役なので窓の1/4まで。狭い窓でも、はじめの幅までは広げられる。</summary>
@@ -846,7 +845,6 @@ public partial class MainWindow : Window
         _sideTimer.Stop();
         SideShift.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, null);
         Grid.SetColumn(Side, docked ? 0 : 1); // 固定中は写真の横に、そうでなければ写真の上に置く
-        Side.BorderThickness = new(0, 0, docked ? 0 : 1, 0);
         Side.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
         PinBtn.Content = docked ? "\uE77A" : "\uE718";
         PinBtn.ToolTip = docked ? "固定を解除 (Ctrl+B)。左端にマウスを当てると表示されます" : "開いたままにする (Ctrl+B)";
