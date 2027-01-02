@@ -808,7 +808,7 @@ static class Program
             return [.. Enumerable.Range(0, 8).Where(k => (row[k] & 0xFFFFFF) == want).Select(k => right ? 7 - k : k)];
         }
         string Put(int[] x) => "[" + string.Join(" ", x) + "]";
-        var lines = (Marks(w.Side, true, "Edge"), Marks(w.ListInfo, false, "Edge"));
+        var lines = (Marks(w.Side, true, "Seam"), Marks(w.ListInfo, false, "Seam"));
         Check("左右のパネルと写真の境目に、細い線がいつも出ている", lines.Item1 is [0] && lines.Item2 is [0], $"左 {Put(lines.Item1)} 右 {Put(lines.Item2)} 倍率 {dots}");
         Shot(w, "113-lines"); w.SetTheme(ThemeChoice.Light); Shot(w, "114-lines-light"); w.SetTheme(ThemeChoice.Dark);
         w.Search.Text = "ない写真"; Pump(600); Shot(w, "115-lines-empty"); w.Search.Text = ""; Pump(500); w.UpdateLayout();
@@ -2347,13 +2347,23 @@ static class Program
         Console.WriteLine($"     一覧の高さ {w.Photos.Extent:0} / 左 {side:0} / 窓の幅 {best.Width} / 大きさ {best.Row}");
         Pump(1500);
         Shot(w, "readme-list");
+        // ここからは、バーとフォルダ一覧を隠し、写真とExifだけにする。タイルは横5枚で、最後の段まで埋まる
+        if (w.Side.IsVisible) w.Sidebar_Click(null, null);
+        if (!w.Photos.Tile) w.ToggleTile();
+        if (!w.Photos.ShowExif) w.ToggleGridExif();
+        w.Width = 1280; w.UpdateLayout();
+        for (double size = 150; size < 400 && w.Photos.SizeText != "横に5枚"; size += 5) { w.Photos.RowHeight = size; w.UpdateLayout(); }
+        w.Height = w.Photos.Extent + chrome; w.UpdateLayout();
+        Console.WriteLine($"     タイル {w.Photos.SizeText} 高さ {w.Photos.Extent:0}");
+        Pump(2000);
+        Shot(w, "readme-tile");
         w.Width = 1280; w.Height = 720 + chrome; w.UpdateLayout();
         w.OpenViewer(Math.Max(0, w.Photos.Items.ToList().FindIndex(p => p.Name == pick)));
-        Until(() => w.View.ScreenReady); Pump(500); w.ShowBar(true, false);
+        Until(() => w.View.ScreenReady); Pump(7000); // 操作の案内が消えるまで
         Shot(w, "readme-photo");
         w.Close();
         Directory.CreateDirectory(to);
-        foreach (var n in new[] { "list", "photo" })
+        foreach (var n in new[] { "list", "tile", "photo" })
         {
             var jpg = new JpegBitmapEncoder { QualityLevel = 88 };
             jpg.Frames.Add(BitmapFrame.Create(new Uri(Path.Combine(_work, $"readme-{n}.png")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad));
