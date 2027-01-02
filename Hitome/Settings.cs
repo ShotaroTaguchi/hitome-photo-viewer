@@ -11,7 +11,9 @@ public sealed class Settings
     public SortMode Sort { get; set; } = SortMode.Newest;
     public GroupMode Group { get; set; } = GroupMode.Month;
     public double RowHeight { get; set; } = 200;
+    /// <summary>フォルダ一覧と上のバーの固定。フォルダ一覧だけは、1枚表示で別に覚える。</summary>
     public bool Sidebar { get; set; } = true;
+    public bool ViewSidebar { get; set; }
     public bool TopBarPinned { get; set; }
     public bool ShowInfo { get; set; }
     /// <summary>写真に重ねる撮影情報。</summary>
@@ -20,18 +22,22 @@ public sealed class Settings
     public bool GridExif { get; set; }
     /// <summary>正方形のタイルで敷き詰める。</summary>
     public bool Tile { get; set; }
-    /// <summary>写真を区切る線の太さ。通常の並びとタイルで別々に覚える。</summary>
+    /// <summary>写真を区切る線の太さ。通常の並びとタイルで共通。</summary>
     public double Gap { get; set; } = 4;
-    public double TileGap { get; set; } = 2;
     public ThemeChoice Theme { get; set; } = ThemeChoice.Dark;
     /// <summary>フォルダの表示可否。書かれていないフォルダは、いちばん近い上位の指定に従う。</summary>
     public Dictionary<string, bool> FolderRules { get; set; } = [];
-    public string? Folder { get; set; }
+    /// <summary>並び替えた階層の順番。親フォルダのパスごとに、中のフォルダ名を並べる。登録したフォルダ自体は "" に、パスで並べる。書かれていない階層は、追加した順か名前順。</summary>
+    public Dictionary<string, List<string>> FolderOrder { get; set; } = [];
+    /// <summary>「このフォルダだけ表示」にする前の FolderRules。元に戻すまで残す。</summary>
+    public Dictionary<string, bool>? RulesBefore { get; set; }
     public double Left { get; set; } = double.NaN;
     public double Top { get; set; } = double.NaN;
     public double Width { get; set; } = 1280;
     public double Height { get; set; } = 800;
     public bool Maximized { get; set; }
+    /// <summary>写真をゴミ箱に移すことを許可する。</summary>
+    public bool AllowTrash { get; set; }
     /// <summary>新しい版があるかを、起動したときに確かめる。</summary>
     public bool CheckUpdates { get; set; } = true;
     /// <summary>前回動かした版。1.13までの設定には書かれていない。</summary>
@@ -79,13 +85,13 @@ public sealed class Settings
         var d = new Settings();
         Roots = (Roots ?? []).Where(r => !string.IsNullOrWhiteSpace(r) && Path.IsPathFullyQualified(r)).ToList();
         FolderRules ??= [];
+        FolderOrder = (FolderOrder ?? []).Where(o => o.Value != null).ToDictionary(o => o.Key, o => o.Value.Where(n => n != null).ToList());
         if (!Enum.IsDefined(Sort)) Sort = d.Sort;
         if (!Enum.IsDefined(Group)) Group = d.Group;
         if (!Enum.IsDefined(Theme)) Theme = d.Theme;
         static double Or(double v, double min, double max, double other) => v >= min && v <= max ? v : other;
         RowHeight = Or(RowHeight, 1, 1e6, d.RowHeight);
         Gap = Or(Gap, 0, 1000, d.Gap);
-        TileGap = Or(TileGap, 0, 1000, d.TileGap);
         Width = Or(Width, 1, 1e5, d.Width);
         Height = Or(Height, 1, 1e5, d.Height);
         Left = Or(Left, -1e6, 1e6, double.NaN);

@@ -59,6 +59,13 @@ static class Program
         else if (part == "full") Full(photos);
         else if (part == "wall") WallMenu(photos);
         else if (part == "side") SideTab(photos);
+        else if (part == "order") Order(photos);
+        else if (part == "rename") Rename(photos);
+        else if (part == "pins") Pins(photos);
+        else if (part == "wheel") Wheel(photos);
+        else if (part == "fast") Fast(args[0]);
+        else if (part == "checks") Checks(photos);
+        else if (part == "trash") Trash(photos);
         else if (part == "view") ViewFull(photos);
         else if (part == "input") Input(photos);
         else if (part == "safe") Safe(photos);
@@ -206,10 +213,10 @@ static class Program
         w.Search.Text = "";
         Pump(500);
         var kyoto = Path.Combine(root, "2024", "05_京都");
-        w.GoToFolder(kyoto);
-        Check("フォルダ選択は配下も含む", w.Photos.Items.Count == Directory.EnumerateFiles(kyoto, "*", SearchOption.AllDirectories).Count(f => Imaging.IsPhoto(f)), w.Photos.Items.Count);
+        w.ShowOnly(kyoto);
+        Check("「このフォルダだけ表示」は配下も含む", w.Photos.Items.Count == Directory.EnumerateFiles(kyoto, "*", SearchOption.AllDirectories).Count(f => Imaging.IsPhoto(f)), w.Photos.Items.Count);
         Shot(w, "3-selected-folder");
-        w.FolderList.SelectedIndex = 0;
+        w.RestoreChecks();
         Pump(100);
 
         // フォルダの表示可否
@@ -228,9 +235,11 @@ static class Program
         // タイル
         w.ToggleTile();
         Shot(w, "8-tile");
+        w.Sidebar_Click(null, null);
         Key(w, System.Windows.Input.Key.F11);
         Pump(300);
         Check("全画面タイルは写真だけ", FillsScreen(w) && w.Photos.ActualWidth == w.ActualWidth && w.Photos.ActualHeight == w.ActualHeight);
+        w.Sidebar_Click(null, null);
         w.OpenViewer(3);
         Key(w, System.Windows.Input.Key.Escape);
         Check("1枚表示からタイルの全画面へ戻る", !w.ViewerOpen && w.FullOn);
@@ -350,7 +359,9 @@ static class Program
         Shot(w, "21-light-tile");
         w.SetGap(0);
         Check("線なし", w.GapLabel.Text == "なし");
-        w.SetGap(2);
+        w.SetGap(7); w.ToggleTile();
+        bool same = w.Photos.LineWidth == 7 && w.GapLabel.Text == "7 px"; w.SetGap(2); w.ToggleTile();
+        Check("線の太さは、通常の並びとタイルで共通", same && w.Photos.LineWidth == 2 && w.GapLabel.Text == "2 px", w.GapLabel.Text);
 
         // 大きさを上げ切って戻しても、見ている写真が変わらない
         Point mid = new(w.Photos.ActualWidth * 0.45, w.Photos.ActualHeight * 0.5);
@@ -410,21 +421,21 @@ static class Program
         w.Look.IsOpen = false;
         w.SetTheme(ThemeChoice.Light);
         w.Close();
-        Check("設定を保存", Settings.Load() is { Theme: ThemeChoice.Light, TileGap: 2 });
+        Check("設定を保存", Settings.Load() is { Theme: ThemeChoice.Light, Gap: 2 });
     }
 
     /// <summary>マウスがそこへ動いたものとして扱う。</summary>
     static void MoveMouse(MainWindow w, double x, double y) { w.TestPointer = new(x, y); w.PointerMoved(new(x, y), false); }
 
     /// <summary>マウス移動の入力を、WPFの入力処理から流す。その位置で一番手前にある窓にしか届かないので、ほかの確認と同時には使えない。</summary>
-    static void SendMouse(MainWindow w, double x, double y)
+    static void SendMouse(MainWindow w, double x, double y, int button = 0, int wheel = 0)
     {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         var asm = typeof(InputManager).Assembly;
         double d = VisualTreeHelper.GetDpi(w).DpiScaleX;
-        var act = Enum.ToObject(asm.GetType("System.Windows.Input.RawMouseActions")!, 0x10 | 0x2); // AbsoluteMove | Activate
+        var act = Enum.ToObject(asm.GetType("System.Windows.Input.RawMouseActions")!, 0x10 | 0x2 | button); // AbsoluteMove | Activate
         var report = asm.GetType("System.Windows.Input.RawMouseInputReport")!.GetConstructors(all)[0]
-            .Invoke([InputMode.Foreground, Environment.TickCount, PresentationSource.FromVisual(w)!, act, (int)(x * d), (int)(y * d), 0, IntPtr.Zero]);
+            .Invoke([InputMode.Foreground, Environment.TickCount, PresentationSource.FromVisual(w)!, act, (int)(x * d), (int)(y * d), wheel, IntPtr.Zero]);
         var e = (InputEventArgs)asm.GetType("System.Windows.Input.InputReportEventArgs")!.GetConstructors(all)[0].Invoke([Mouse.PrimaryDevice, report]);
         e.RoutedEvent = (RoutedEvent)typeof(InputManager).GetField("PreviewInputReportEvent", all)!.GetValue(null)!;
         w.TestPointer = new(x, y); // 実際のカーソルがどこにあっても、ここにいるものとして扱う
@@ -438,13 +449,526 @@ static class Program
         var w = Open();
         w.AddRoots([root]);
         Until(() => !w.Busy, 60000);
-        w.ToggleTile(); w.ToggleFull(); Pump(400);
+        w.ToggleTile(); w.Sidebar_Click(null, null); w.ToggleFull(); Pump(400);
         SendMouse(w, 600, 400); Pump(50);
         SendMouse(w, 600, 0); Pump(50);
         Check("上端の入力でメニューが出る", w.BarShown);
         SendMouse(w, 600, 400); Pump(900);
         SendMouse(w, 2, 400); Pump(400);
         Check("左端の入力でフォルダ一覧が出る", w.SideShown && !w.BarShown);
+        w.Close();
+    }
+
+    /// <summary>ホイールの向きと役割が、一覧と1枚表示で同じ。ホイールだけなら移動、Ctrlを押しながらなら大きさ。</summary>
+    static void Wheel(string root)
+    {
+        Console.WriteLine("-- ホイール");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000);
+        void Ctrl(bool on) { var k = new byte[256]; if (on) k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); }
+        void Roll(double x, double y, int delta, bool ctrl = false, int wait = 60) { SendMouse(w, x, y); Ctrl(ctrl); SendMouse(w, x, y, 0x10000, delta); Ctrl(false); if (wait > 0) Pump(wait); }
+        int At() => w.Photos.Current;
+        SendMouse(w, 700, 400); Pump(100);
+        Roll(700, 400, -120); Pump(500);
+        Check("一覧: 下へ回すとスクロール", w.Photos.Offset > 0 && !w.ViewerOpen, $"{w.Photos.Offset:0}");
+
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); Pump(300);
+        Check("最初の案内が、一番狭い窓にも収まる", w.ToastBox.ActualWidth <= w.MinWidth - 16, $"{w.ToastBox.ActualWidth:0} / {w.MinWidth:0}");
+        Shot(w, "98-wheel-hint");
+        Roll(600, 400, -120); int down = At(); Roll(600, 400, 120); int up = At();
+        Check("1枚表示: 下で次、上で前", down == 6 && up == 5 && w.View.IsFit, $"{down} {up}");
+        Roll(600, 400, -360);
+        Check("まとめて届いた分は、その段数だけ進む", At() == 8, $"{At()}");
+        w.OpenViewer(5); Pump(100);
+        Roll(600, 400, -40); Roll(600, 400, -40); int part = At(); Roll(600, 400, -40);
+        Check("細かく届くときは、1段分たまったら1枚", part == 5 && At() == 6, $"{part} {At()}");
+        Roll(600, 400, -80); Roll(600, 400, 80); Roll(600, 400, 40);
+        Check("向きを変えたら、数え直す", At() == 5, $"{At()}");
+
+        w.OpenViewer(5); Until(() => w.View.ScreenReady);
+        Roll(600, 400, 120, true); Pump(500); Until(() => w.View.FullReady);
+        double zoom = w.View.ZoomPercent;
+        Check("Ctrlを押しながら上で拡大。写真は変わらない", !w.View.IsFit && At() == 5 && w.ViewerOpen, $"{zoom:0}%");
+        Roll(600, 400, -120); Until(() => w.View.ScreenReady); Pump(400);
+        Check("拡大中もホイールだけで次へ。拡大したまま", At() == 6 && !w.View.IsFit, $"{At()} {w.View.ZoomPercent:0}%");
+        var steps = new List<double> { w.View.ZoomPercent }; // 写真の寸法が違うと、全体表示までの段数も違う
+        while (!w.View.IsFit && steps.Count < 12) { Roll(600, 400, -120, true); Pump(400); steps.Add(w.View.ZoomPercent); }
+        bool fit = w.View.IsFit && w.ViewerOpen && At() == 6 && steps.Zip(steps.Skip(1)).All(x => x.Second < x.First);
+        Pump(300); Roll(600, 400, -120, true); Pump(300);
+        Check("Ctrlを押しながら下で縮小、全体表示からは一覧へ戻る", fit && !w.ViewerOpen, string.Join(" → ", steps.Select(x => $"{x:0}%")));
+
+        // 端で止まる
+        w.OpenViewer(0); Until(() => w.View.ScreenReady); Roll(600, 400, 240); int first = At();
+        int last = w.Photos.Items.Count - 1; w.OpenViewer(last - 1); Until(() => w.View.ScreenReady); Roll(600, 400, -600); int end = At(); Roll(600, 400, -120);
+        Check("最初と最後で止まる", first == 0 && end == last && At() == last && w.ViewerOpen, $"{first} {end} {At()} / {last}");
+
+        // 写真以外の上
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); w.UpdateLayout();
+        double right = w.View.ActualWidth - 30; SendMouse(w, right, w.View.ActualHeight / 2); Pump(300);
+        Roll(w.NextBtn.TranslatePoint(new(20, 32), w).X, w.NextBtn.TranslatePoint(new(20, 32), w).Y, -120);
+        Check("矢印の上でも進む", At() == 6, $"{At()}");
+        w.ToggleInfo(); Pump(300); w.UpdateLayout();
+        Roll(w.Info.TranslatePoint(new(100, 300), w).X, 400, -120);
+        Check("情報パネルの上では、写真は変わらない", At() == 6, $"{At()}");
+        w.ToggleInfo(); w.Sidebar_Click(null, null); Pump(200); w.UpdateLayout();
+        Roll(140, 300, -120);
+        Check("フォルダ一覧の上では、写真は変わらない", At() == 6 && w.ViewerOpen, $"{At()}");
+        w.Sidebar_Click(null, null);
+
+        // 一覧からCtrl+ホイールで開いた勢いのまま、写真は進まない
+        w.CloseViewer(); Pump(300); w.Photos.ScrollTo(0, false); w.UpdateLayout();
+        for (int i = 0; i < 40 && !w.ViewerOpen; i++) Roll(600, 400, 120, true, 0);
+        bool opened = w.ViewerOpen; int at = At(); Roll(600, 400, -120, wait: 0); Roll(600, 400, -120, wait: 0); bool held = At() == at;
+        Pump(400); Roll(600, 400, -120);
+        Check("Ctrl+ホイールで開いた直後は進まず、止まってから回すと進む", opened && held && At() == at + 1, $"{opened} {held} {at} {At()}");
+        w.Close();
+    }
+
+    /// <summary>フォルダの名前が変わっても、並び順などを引き継ぐ。</summary>
+    static void Rename(string photos)
+    {
+        Console.WriteLine("-- フォルダ名の変更");
+        var root = Path.Combine(_work, "rename");
+        if (Directory.Exists(root)) Directory.Delete(root, true); // この確認で作ったコピーだけが入っている
+        var src = Directory.GetFiles(Path.Combine(photos, "テスト", "回転"), "*.jpg");
+        string At(string p) => Path.Combine(root, p);
+        void Put(string dir, params int[] n) { Directory.CreateDirectory(At(dir)); foreach (int i in n) { var to = Path.Combine(At(dir), $"{i}.jpg"); File.Copy(src[i % 8], to); File.SetLastWriteTimeUtc(to, new DateTime(2024, 1, 1).AddHours(i)); } }
+        Put(@"A\x", 1); Put(@"A\y", 2); Put(@"A\z", 3); Put("B", 4, 5); Put("C", 6); Put("D", 7); Put("E", 8); Put("F", 8);
+        // 起動直後に追加しても、探し終わるまで「読み込み中」のまま
+        int early = 0;
+        for (int i = 0; i < 12; i++)
+        {
+            var x = Open();
+            if (i % 3 > 0) Pump(i); else Thread.Sleep(80); // 混んでいて、起動直後の知らせが遅れて届く状況
+            x.AddRoots([root]);
+            Until(() => !x.Busy, 20000);
+            if (x.LibraryCount != 9) early++;
+            Until(() => x.LibraryCount == 9, 20000); Until(() => !x.Busy, 20000);
+            x.Close(); Pump(50);
+            File.Delete(Path.Combine(Settings.DataDir, "settings.json"));
+            File.Delete(Path.Combine(Settings.DataDir, "index.bin"));
+        }
+        Check("探している途中で、終わったことにならない", early == 0, $"{early} / 12");
+        var w = Open();
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == At(p));
+        string Now() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().First(r => r.IsRoot).Children.Select(r => r.Name + (r.Check == true ? "" : r.Check == null ? "△" : "×")));
+        string Kids(string p) => string.Join(" ", Row(p).Children.Select(r => r.Name + (r.Check == true ? "" : "×")));
+        void Scanned() { Pump(300); Until(() => !w.Busy, 20000); }
+        // 名前の変更は、調べ直しを待たずに出る。そのあと調べ直しても変わらないこと
+        bool Becomes(string want, string? inner = null, string? kids = null)
+        {
+            bool ok = Until(() => Now() == want, 15000);
+            Pump(2200); Scanned();
+            return ok && Now() == want && (inner == null || Kids(inner) == kids);
+        }
+        w.AddRoots([root]); Until(() => w.LibraryCount == 9, 20000); Scanned();
+        w.ShowOnly(At(@"A\x")); w.RestoreChecks(); // A を開いておく
+        w.MoveFolder(At("D"), 0); w.MoveFolder(At("A"), 2);
+        w.MoveFolder(At(@"A\z"), 0);
+        w.SetFolderVisible(Row("B"), false); w.SetFolderVisible(Row(@"A\y"), false);
+        Check("用意", Now() == "D B× A△ C E F" && Kids("A") == "z x y×", $"{Now()} / {Kids("A")}");
+
+        // 開いている間
+        Directory.Move(At("A"), At("旅行"));
+        Check("開いている間: 位置、中の順番、非表示を引き継ぐ", Becomes("D B× 旅行△ C E F", "旅行", "z x y×"), $"{Now()} / {Kids("旅行")}");
+        Check("開いている間: 開閉も引き継ぐ", Row("旅行").Expanded && (w.FolderList.SelectedItem as FolderRow)?.Path == At(@"旅行\x"), (w.FolderList.SelectedItem as FolderRow)?.Path);
+        w.ShowOnly(At(@"旅行\x"));
+        Directory.Move(At("旅行"), At("trip"));
+        bool only = Until(() => Now().Contains("trip"), 15000) && w.Photos.Items.Count == 1; Pump(2200); Scanned();
+        w.RestoreChecks();
+        Check("1つだけ表示中に名前が変わっても、元のチェックに戻せる", only && Now() == "D B× trip△ C E F" && Kids("trip") == "z x y×", $"{only} {Now()} / {Kids("trip")}");
+        Directory.Move(At("trip"), At("旅行")); Becomes("D B× 旅行△ C E F");
+        int shown = w.LibraryCount, most = 0;
+        int all = w.Photos.Items.Count;
+        Directory.Move(At("B"), At("Z"));
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 4000) { most = Math.Max(most, w.Photos.Items.Count); Pump(15); }
+        Check("非表示のフォルダが、途中で一瞬も出ない", most == all && Now() == "D Z× 旅行△ C E F" && w.LibraryCount == shown, $"{all} → {most} / {Now()}");
+        w.OpenViewer(w.Photos.IndexOf(At(@"C\6.jpg"))); Until(() => w.View.ScreenReady);
+        Directory.Move(At("C"), At("C2"));
+        Check("1枚表示中の写真も、そのまま見られる", Becomes("D Z× 旅行△ C2 E F") && w.ViewerOpen && w.ViewName.Text.Contains("6.jpg") && Until(() => w.View.ScreenReady, 5000) && w.Photos.IndexOf(At(@"C2\6.jpg")) >= 0, w.ViewName.Text);
+        w.CloseViewer();
+        Directory.Move(At("D"), At("tmp")); Pump(100); Directory.Move(At("C2"), At("D")); Pump(100); Directory.Move(At("tmp"), At("C2"));
+        Check("2つの名前を入れ替えても、取り違えない", Becomes("C2 Z× 旅行△ D E F") && Row("D").Count == 1 && w.LibraryCount == shown, Now());
+        // 混んでいると知らせが遅れて届き、そのころには途中の名前はもうない
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var library = typeof(MainWindow).GetField("_lib", hidden)!.GetValue(w)!;
+        void Late(Action moves)
+        {
+            lock (library.GetType().GetField("_publish", hidden)!.GetValue(library)!) { Directory.Move(At("E"), At("E2")); Thread.Sleep(200); moves(); }
+            Until(() => Now().Contains("E2"), 5000);
+            Directory.Move(At("E2"), At("E"));
+        }
+        void Swap() { Directory.Move(At("D"), At("tmp")); Directory.Move(At("C2"), At("D")); Directory.Move(At("tmp"), At("C2")); }
+        Late(Swap);
+        Check("知らせが遅れても、入れ替えを取り違えない", Becomes("D Z× 旅行△ C2 E F") && w.LibraryCount == shown, Now());
+        Late(() => { Swap(); Swap(); Swap(); });
+        Check("続けて入れ替えて、知らせが遅れても同じ", Becomes("C2 Z× 旅行△ D E F") && w.LibraryCount == shown, Now());
+        Directory.Move(At("E"), At("e"));
+        Check("大文字と小文字だけの変更", Becomes("C2 Z× 旅行△ D e F"), Now());
+        var keys = new byte[256]; keys[0x11] = keys[0xA2] = 0x80;
+        SetKeyboardState(keys); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); Pump(100);
+        Check("名前が変わった後でも、Ctrl+Zで戻せる", Kids("旅行") == "x y× z" && Now() == "C2 Z× 旅行△ D e F", $"{Now()} / {Kids("旅行")}");
+        w.MoveFolder(At(@"旅行\z"), 0);
+        w.Close(); Pump(300);
+        Check("保存される", Settings.Load() is { } s && s.FolderOrder.ContainsKey(At("旅行")) && !s.FolderOrder.ContainsKey(At("A")) && s.FolderRules.ContainsKey(At("Z")) && !s.FolderRules.ContainsKey(At("B")));
+
+        // 閉じている間
+        Directory.Move(At("旅行"), At("travel")); Directory.Move(At("Z"), At("B"));
+        w = Open(); Scanned();
+        Check("閉じている間: 2つ変わっていても引き継ぐ", Becomes("C2 B× travel△ D e F") && w.LibraryCount == shown, Now());
+        Check("閉じている間: 中の順番と非表示も引き継ぐ", Kids("travel") == "z x y×", Kids("travel"));
+        w.FolderList.SelectedIndex = 0; w.Close(); Pump(300);
+        Directory.Move(At("e"), At("G")); Directory.Move(At("F"), At("H")); // 中身が同じ2つなので、どちらがどちらか決まらない
+        Directory.Move(At("B"), At("B9")); Put("B9", 11);                  // 写真も増えている
+        w = Open(); Scanned();
+        Check("はっきりしないときは、新しいフォルダとして一番下へ", Becomes("C2 travel△ D B9 G H"), Now());
+        w.Close(); Pump(300);
+        Directory.Move(At("C2"), At(@"D\C2"));
+        w = Open(); Scanned();
+        Check("別の親へ移したものは引き継がない", Becomes("travel△ D B9 G H") && w.LibraryCount == shown + 1, Now());
+        w.Close();
+    }
+
+    /// <summary>登録したフォルダの並び替え。マウスは、WPFの入力処理から実際に流す。</summary>
+    static void Order(string root)
+    {
+        Console.WriteLine("-- フォルダの並び替え");
+        string a = Path.Combine(root, "2024"), b = Path.Combine(root, "2025"), c = Path.Combine(root, "テスト");
+        var w = Open();
+        w.AddRoots([a, b, c]);
+        Until(() => !w.Busy, 60000);
+        w.UpdateLayout();
+        // 裏のデスクトップでは実際のカーソル位置を読めず、WPFがマウスの捕捉を断るので、すでにこの窓の上にあることにする
+        const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var source = PresentationSource.FromVisual(w)!;
+        var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
+        void Over() => mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true); // 捕捉を放すたびに戻るので、押す前に毎回。間を空けるのは、ダブルクリックと数えさせないため
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == p);
+        string Now() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().Where(r => r.IsRoot).Select(r => r.Name));
+        Point In(string p, double fy = .5)
+        {
+            w.UpdateLayout();
+            var e = (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(p));
+            return e.TranslatePoint(new(150, e.ActualHeight * fy), w);
+        }
+        const int press = 0x40, release = 0x80;
+        void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
+        void Down(Point p) { Pump(550); Over(); SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, press); }
+        void To(Point p) { SendMouse(w, p.X, p.Y); Pump(30); }
+        void Up(Point p) { Hold(false); SendMouse(w, p.X, p.Y, release); Pump(30); }
+        void Alt(Key k)
+        {
+            var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w)!, 0, k) { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            typeof(KeyEventArgs).GetMethod("MarkSystem", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(e, null);
+            w.FolderList.RaiseEvent(e);
+            Pump(50);
+        }
+        Check("追加した順に並ぶ", Now() == "2024 2025 テスト", Now());
+
+        // ドラッグ
+        var p = In(c);
+        Down(p); Pump(30);
+        Check("つかんだだけでは何も起きない", w.FolderList.SelectedIndex == 0 && !w.FolderMoving && Row(c).Expanded);
+        To(new(p.X, p.Y - 10));
+        Check("動かすとつかめる", w.FolderMoving && w.DropLine.IsVisible && w.DragLabel.IsVisible && Row(c).Moving && !Row(b).Moving);
+        p = In(a, .2);
+        To(p);
+        Shot(w, "80-drag");
+        Check("離すまで順番は変わらない", Now() == "2024 2025 テスト", Now());
+        Up(p);
+        Check("いちばん上へ動かせる", Now() == "テスト 2024 2025" && !w.FolderMoving && !w.DropLine.IsVisible && !Row(c).Moving, Now());
+        Check("動かしても、選んでいるフォルダと写真は変わらない", w.FolderList.SelectedIndex == 0 && w.Photos.Items.Count == w.LibraryCount);
+        Check("すぐ保存され、追加した順も残る", Settings.Load() is { } saved && saved.FolderOrder[""].SequenceEqual([c, a, b]) && saved.Roots.SequenceEqual([a, b, c]));
+        p = In(c); Down(p); var low = In(b); To(new(low.X, low.Y + 200)); Up(new(low.X, low.Y + 200));
+        Check("いちばん下へ動かせて、元の順なら記録も消える", Now() == "2024 2025 テスト" && Settings.Load().FolderOrder.Count == 0, Now());
+        p = In(a); Down(p); To(In(b)); bool held = w.FolderMoving; Key(w, System.Windows.Input.Key.Escape);
+        Check("Escでやめられる", held && !w.FolderMoving && !w.DropLine.IsVisible);
+        Up(In(b));
+        Check("やめたら順番も選択も変わらない", Now() == "2024 2025 テスト" && w.FolderList.SelectedIndex == 0, Now());
+        p = In(a); Down(p); To(In(c)); To(new(700, 400));
+        bool hidden = !w.DropLine.IsVisible;
+        Up(new(700, 400));
+        Check("一覧の外で離すと取り消し", hidden && Now() == "2024 2025 テスト", Now());
+        p = In(a); Down(p); To(In(c)); w.AddRoots([c]); Mouse.Capture(null); Pump(30);
+        Check("途中でほかの窓に移ったら取り消し", !w.FolderMoving && Now() == "2024 2025 テスト", Now());
+        Up(p);
+
+        // クリックは、中のフォルダの開閉だけ
+        p = In(b); Down(p); Up(p); bool shut = !Row(b).Expanded && w.Photos.Items.Count == w.LibraryCount;
+        Down(p); Up(p);
+        Check("動かさなければ、クリックで開閉する。写真は変わらない", Row(b).Children.Count > 0 && shut && Row(b).Expanded && w.Photos.Items.Count == w.LibraryCount, w.CountText.Text);
+        p = In(Path.Combine(c, "回転")); Down(p); To(new(p.X, p.Y - 60)); bool stays = !w.FolderMoving; Up(new(p.X, p.Y - 60));
+        Check("並び替えられないフォルダは、引いても動かない", stays && Now() == "2024 2025 テスト" && w.Photos.Items.Count == w.LibraryCount);
+        p = In(b); Down(p); Up(p); Down(p); Up(p);
+
+        // 中のフォルダ
+        string kyoto = Path.Combine(a, "05_京都"), hokkaido = Path.Combine(a, "08_北海道");
+        string Kids() => string.Join(" ", Row(a).Children.Select(r => r.Name));
+        FrameworkElement Grip(string at)
+        {
+            var item = (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(at));
+            FrameworkElement? Find(DependencyObject o) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i)).Select(x => x is FrameworkElement { Name: "Grip" } g ? g : Find(x)).FirstOrDefault(x => x != null);
+            return Find(item)!;
+        }
+        Over(); To(In(kyoto)); Pump(100);
+        Check("カーソルを合わせた行だけに、6つの点が出る", Grip(kyoto).IsVisible && !Grip(hokkaido).IsVisible && !Grip(b).IsVisible);
+        Shot(w, "81-grip");
+        To(In(Path.Combine(c, "回転"))); Pump(100);
+        Check("ほかにフォルダのない階層では、点を出さない", !Grip(Path.Combine(c, "回転")).IsVisible);
+        var grip = Grip(hokkaido);
+        p = grip.TranslatePoint(new(9, grip.ActualHeight / 2), w); Down(p); To(In(b));
+        Check("別の親の上では、線を出さない", w.FolderMoving && !w.DropLine.IsVisible);
+        To(In(kyoto, .2));
+        Check("同じ親の中では、字下げした線が出る", w.DropLine.IsVisible && w.DropLine.Margin.Left == 28, w.DropLine.Margin.Left);
+        Shot(w, "82-child");
+        Up(In(kyoto, .2));
+        Check("点をつかんで、中のフォルダを動かせる", Kids() == "08_北海道 05_京都" && Now() == "2024 2025 テスト" && (w.FolderList.SelectedItem as FolderRow)?.Path == b, Kids());
+        p = In(hokkaido); Down(p); To(In(b)); Up(In(b));
+        Check("別の親の上で離すと取り消し", Kids() == "08_北海道 05_京都", Kids());
+
+        // 元に戻す
+        void CtrlZ() { var k = new byte[256]; k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); Pump(50); }
+        MenuItem Menu(string at, string text) => w.FolderMenu(Row(at)).Items.OfType<MenuItem>().First(x => (string)x.Header == text);
+        void Click(MenuItem x) { x.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump(50); }
+        CtrlZ();
+        Check("Ctrl+Zで直前の並び替えを戻す", Kids() == "05_京都 08_北海道" && !Menu(kyoto, "この階層の並び順をリセット").IsEnabled, Kids());
+        w.MoveFolder(kyoto, 1); w.MoveFolder(c, 0);
+        Click(Menu(kyoto, "この階層の並び順をリセット"));
+        Check("その階層だけリセット", Kids() == "05_京都 08_北海道" && Now() == "テスト 2024 2025", $"{Kids()} / {Now()}");
+        CtrlZ();
+        Check("リセットもCtrl+Zで取り消せる", Kids() == "08_北海道 05_京都" && Now() == "テスト 2024 2025", $"{Kids()} / {Now()}");
+        MenuItem All() => w.FolderMenu((FolderRow)w.FolderList.Items[0]!).Items.OfType<MenuItem>().Last();
+        Click(All());
+        Check("すべてリセットすると、追加した順と名前順に戻る", Kids() == "05_京都 08_北海道" && Now() == "2024 2025 テスト" && !All().IsEnabled && Settings.Load().FolderOrder.Count == 0, $"{Kids()} / {Now()}");
+
+        // キーと右クリック
+        p = In(c); Down(p); Up(p);
+        Alt(System.Windows.Input.Key.Up);
+        Check("Alt+↑で上へ", Now() == "2024 テスト 2025" && (w.FolderList.SelectedItem as FolderRow)?.Path == c, Now());
+        Alt(System.Windows.Input.Key.Down); Alt(System.Windows.Input.Key.Down);
+        Check("Alt+↓で下へ。端では止まる", Now() == "2024 2025 テスト", Now());
+        bool top = !Menu(a, "上へ移動").IsEnabled;
+        Click(Menu(a, "下へ移動"));
+        Check("右クリックで下へ。いちばん上では「上へ」を選べない", top && Now() == "2025 2024 テスト", Now());
+        p = In(kyoto); Down(p); Up(p); Alt(System.Windows.Input.Key.Down);
+        Check("中のフォルダも、Alt+↓で下へ", Kids() == "08_北海道 05_京都" && (w.FolderList.SelectedItem as FolderRow)?.Path == kyoto, Kids());
+
+        // 写真の並び
+        w.FolderList.SelectedIndex = 0;
+        w.SetView(SortMode.Name, GroupMode.Folder);
+        string[] Dirs() => w.Photos.Items.Select(x => x.Dir).Distinct().ToArray();
+        string[] Tree() { var l = new List<string>(); void Add(FolderRow r) { l.Add(r.Path!); r.Children.ForEach(Add); } foreach (var r in w.FolderList.Items.Cast<FolderRow>().Where(r => r.IsRoot)) Add(r); return l.Where(Dirs().Contains).ToArray(); }
+        Check("「フォルダごと」の写真も、左の一覧と同じ順", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(b), string.Join(" ", Dirs().Select(Path.GetFileName)));
+        w.MoveFolder(c, 0);
+        Check("並び替えると、写真の順もすぐ変わる", Dirs().SequenceEqual(Tree()) && Dirs()[0].StartsWith(c), string.Join(" ", Dirs().Select(Path.GetFileName)));
+
+        // 左端から引き出しているとき、1枚表示のとき
+        w.Sidebar_Click(null, null);
+        w.OpenViewer(3); Until(() => w.View.ScreenReady);
+        var shown = w.Photos.Items[3].Path;
+        MoveMouse(w, 600, 400); MoveMouse(w, 2, 400); Pump(500);
+        p = In(b); Down(p); To(In(c, .2)); To(new(450, p.Y)); Pump(900);
+        Check("つかんでいる間は、引き出した一覧が引っ込まない", w.SideShown && w.FolderMoving);
+        To(In(c, .2)); Up(In(c, .2));
+        Check("1枚表示でも並び替えられて、写真はそのまま", w.ViewerOpen && Now() == "2025 テスト 2024" && w.Photos.Items[w.Photos.IndexOf(shown)].Path == shown, Now());
+        p = In(b); Down(p); Up(p); Pump(100);
+        Check("1枚表示でフォルダ名を押しても、見ている写真は変わらない", w.ViewerOpen && w.Photos.Items.Count == w.LibraryCount && w.View.Shown != null && w.ViewName.Text.Contains(Path.GetFileName(shown)), w.ViewName.Text);
+        w.CloseViewer();
+
+        // 登録し直しても、付けた順番は残る
+        w.Sidebar_Click(null, null);
+        w.AddRoots([root]); Until(() => !w.Busy, 60000);
+        w.ShowOnly(kyoto); w.RestoreChecks(); w.UpdateLayout(); // 京都まで開く
+        Check("上の階層を登録し直しても、中の順番は残る", Kids() == "08_北海道 05_京都" && Now() == "写真", $"{Now()}: {Kids()}");
+
+        // 一覧に収まらない数
+        var lots = Path.Combine(_work, "lots");
+        if (!Directory.Exists(lots))
+            for (int i = 0; i < 40; i++) { var d = Path.Combine(lots, $"{i:00}"); Directory.CreateDirectory(d); File.Copy(Path.Combine(c, "回転", "orient1.jpg"), Path.Combine(d, "a.jpg")); }
+        w.AddRoots([lots]); Until(() => !w.Busy, 60000);
+        string first = Path.Combine(lots, "00");
+        w.FolderList.ScrollIntoView(Row(first)); w.UpdateLayout();
+        w.FolderList.ScrollIntoView(Row(Path.Combine(lots, "05"))); w.UpdateLayout();
+        p = In(first); Down(p); To(new(p.X, p.Y + 20));
+        var bottom = w.FolderArea.TranslatePoint(new(150, w.FolderArea.ActualHeight - 6), w);
+        To(bottom);
+        bool sent = Until(() => w.FolderList.ItemContainerGenerator.ContainerFromItem(Row(Path.Combine(lots, "39"))) is FrameworkElement { IsVisible: true } e && e.TranslatePoint(new(0, e.ActualHeight), w.FolderArea).Y <= w.FolderArea.ActualHeight + 1, 15000);
+        Up(bottom);
+        var last = Row(lots).Children;
+        Check("端に寄せると一覧が送られ、画面外の位置へも動かせる", sent && last.Count == 40 && last[^1].Name == "00" && last[0].Name == "01", $"{sent} {last[0].Name}…{last[^1].Name}");
+        w.Close();
+    }
+
+    /// <summary>表示する写真は、チェックだけで決まる。</summary>
+    static void Checks(string root)
+    {
+        Console.WriteLine("-- チェックだけで表示を決める");
+        string y2024 = Path.Combine(root, "2024"), y2025 = Path.Combine(root, "2025"), kyoto = Path.Combine(y2024, "05_京都");
+        var w = Open();
+        w.AddRoots([root]); Until(() => !w.Busy, 60000);
+        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == p);
+        MenuItem Menu(FolderRow r, string text) => w.FolderMenu(r).Items.OfType<MenuItem>().First(x => (string)x.Header == text);
+        MenuItem Back() => Menu((FolderRow)w.FolderList.Items[0]!, "元のチェックに戻す");
+        void Click(MenuItem x) { x.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump(100); }
+        int all = w.LibraryCount;
+        Check("はじめは「すべての写真」", w.TitleText.Text == "すべての写真" && w.Photos.Items.Count == all && !Back().IsEnabled, w.TitleText.Text);
+
+        w.SetFolderVisible(Row(y2025), false);
+        int some = w.Photos.Items.Count;
+        Check("一部だけなら「選んだフォルダ」", w.TitleText.Text == "選んだフォルダ" && some < all, w.TitleText.Text);
+        bool same = true;
+        for (int i = 0; i < w.FolderList.Items.Count; i++) { w.FolderList.SelectedIndex = i; Pump(20); same &= w.Photos.Items.Count == some; }
+        Check("どの行へ動かしても、写真は変わらない", same && !Settings.Load().FolderRules.ContainsKey(y2024));
+        w.OpenViewer(3); Until(() => w.View.ScreenReady); string name = w.ViewName.Text;
+        w.FolderList.SelectedIndex = 2; Pump(100);
+        Check("1枚表示のままで、写真も変わらない", w.ViewerOpen && w.ViewName.Text == name, w.ViewName.Text);
+        w.CloseViewer();
+
+        // 1つだけ
+        Click(Menu(Row(y2025), "このフォルダだけ表示"));
+        Check("1つのフォルダだけを表示", w.TitleText.Text == "2025" && w.Photos.Items.Count == all - some && w.Photos.Items.All(p => Library.IsUnder(p.Path, y2025)) && Row(y2025).Check == true && Row(y2024).Check == false, w.CountText.Text);
+        w.ShowOnly(kyoto);
+        Check("続けて、中のフォルダだけを表示", w.TitleText.Text == "05_京都" && w.Photos.Items.Count == 18 && Row(y2024).Check == null && Row(y2025).Check == false, $"{w.TitleText.Text} {w.CountText.Text}");
+        w.UpdateLayout(); Shot(w, "98-only");
+        w.Search.Text = "2024"; Pump(500); int found = w.Photos.Items.Count;
+        w.Search.Text = "北海道"; Pump(500);
+        Check("検索は、表示しているフォルダの中から", found == 18 && w.Photos.Items.Count == 0 && w.EmptyText.Text == "一致する写真がありません", $"{found} / {w.Photos.Items.Count}");
+        w.Search.Text = ""; Pump(500);
+        w.Close(); Pump(300);
+        w = Open(); Until(() => w.LibraryCount == all && !w.Busy, 60000);
+        Check("開き直しても、そのまま", w.Photos.Items.Count == 18 && Back().IsEnabled, w.CountText.Text);
+        Click(Back());
+        Check("最初のチェックに戻せる", w.Photos.Items.Count == some && Row(y2025).Check == false && Row(y2024).Check == true && !Back().IsEnabled && Settings.Load() is { RulesBefore: null, FolderRules.Count: 1 }, w.CountText.Text);
+        w.Close(); Pump(300);
+
+        // 1.14までの設定で、フォルダを1つ選んであったとき
+        var file = Path.Combine(Settings.DataDir, "settings.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"RulesBefore\": null", "\"TileGap\": 9, \"Folder\": " + System.Text.Json.JsonSerializer.Serialize(kyoto)));
+        bool old = File.ReadAllText(file).Contains("\"Folder\"");
+        w = Open(); Until(() => w.LibraryCount == all && !w.Busy, 60000);
+        Check("前の版で選んでいたフォルダに絞られたままにならず、チェックは引き継ぐ", old && w.Photos.Items.Count == some && Row(y2025).Check == false, w.CountText.Text);
+
+        // キーボードのときだけ、枠で位置を示す
+        // 裏のデスクトップでは本物のキー入力がないので、キーボードで動かしていることにする
+        var cues = typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var row = (UIElement)w.FolderList.ItemContainerGenerator.ContainerFromIndex(2);
+        bool Framed() => System.Windows.Documents.AdornerLayer.GetAdornerLayer(row)?.GetAdorners(row) is { Length: > 0 };
+        row.Focus(); Pump(100); bool plain = !Framed();
+        w.Photos.Focus(); cues.SetValue(null, true); row.Focus(); Pump(100); bool framed = Framed(); cues.SetValue(null, false);
+        Check("キーボードで動かしているときだけ、枠が出る", plain && framed, $"{plain} {framed} {row.IsKeyboardFocused}");
+        w.UpdateLayout(); Shot(w, "99-focus");
+
+        // スクロールの途中で写真が増減して、並べ直したとき
+        w.SetFolderVisible((FolderRow)w.FolderList.Items[0]!, true);
+        w.Photos.RowHeight = 400; w.UpdateLayout();
+        var groups = typeof(PhotoGrid).GetField("_groups", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        w.Photos.ScrollTo(0, false); w.Photos.ScrollTo(1500, true); Pump(50);
+        double mid = w.Photos.Offset;
+        w.Photos.SetItems([.. w.Photos.Items], (IReadOnlyList<PhotoGroup>)groups.GetValue(w.Photos)!, false);
+        double kept = w.Photos.Offset;
+        bool flows = Until(() => Math.Abs(w.Photos.Offset - 1500) < 1, 10000);
+        Check("スクロールの途中で写真が増減しても、止まらずに続く", mid is > 0 and < 1500 && Math.Abs(kept - mid) < 1 && flows, $"{mid:0} → {kept:0} → {w.Photos.Offset:0}");
+        w.Photos.ScrollTo(0, false); w.Photos.ScrollTo(1e6, true); Pump(50);
+        w.Photos.SetItems([.. w.Photos.Items.Take(40)], [new("", 0, 40)], false);
+        bool end = Until(() => w.Photos.Offset == w.Photos.MaxOffset, 10000); Pump(300);
+        Check("途中で写真が減っても、下端を越えない", end && w.Photos.Offset == w.Photos.MaxOffset, $"{w.Photos.Offset:0} / {w.Photos.MaxOffset:0}");
+        w.Close();
+    }
+
+    /// <summary>上のバーとフォルダ一覧のピンは、いつも出ていて、押せばその場で効く。窓、最大化、全画面で共通。</summary>
+    static void Pins(string root)
+    {
+        Console.WriteLine("-- ピン");
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount > 0 && !w.Busy, 60000);
+        void Press(Button b) { b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(100); w.UpdateLayout(); }
+        void CtrlB() { var k = new byte[256]; k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); Key(w, System.Windows.Input.Key.B); SetKeyboardState(new byte[256]); Pump(100); w.UpdateLayout(); }
+        double X(FrameworkElement e) => e.TranslatePoint(new(0, 0), w).X;
+        void Away() { MoveMouse(w, w.ActualWidth / 2, 420); Pump(900); w.UpdateLayout(); }
+        void Top() { MoveMouse(w, w.ActualWidth / 2, 420); MoveMouse(w, w.ActualWidth / 2, 0); Pump(350); w.UpdateLayout(); }
+        void Edge() { MoveMouse(w, w.ActualWidth / 2, 420); MoveMouse(w, 2, 420); Pump(500); w.UpdateLayout(); }
+        bool ListBar() => w.TopBar.IsVisible && Grid.GetRow(w.TopBar) == 0;
+        bool ViewBar() => w.ViewBar.IsVisible && w.View.Margin.Top == w.ViewBar.ActualHeight;
+        bool ListSide() => w.Side.IsVisible && w.Side.Parent == w.Browser && Grid.GetColumn(w.Side) == 0;
+        bool ViewSide() => w.Side.IsVisible && w.Viewer.Margin.Left == w.Side.Width && Math.Abs(X(w.View) - w.Side.Width) < 1 && X(w.Side) == 0;
+        void Go(int at) { if (at == 0) w.RestoreWindow(); else if (at == 1) { w.RestoreWindow(); Pump(200); w.Maximize(); } else if (!w.CoverOn) w.ToggleFull(); Pump(400); w.UpdateLayout(); }
+        string[] names = ["窓", "最大化", "全画面"];
+
+        for (int at = 0; at < 3; at++)
+        {
+            string n = names[at] + ": ";
+            Go(at); Away();
+            Check(n + "はじめは、フォルダ一覧だけ固定", !w.TopBar.IsVisible && ListSide());
+            Top();
+            bool seen = w.BarPinBtn.IsVisible; Press(w.BarPinBtn); Away();
+            Check(n + "一覧で、上のバーのピンが出ていて、固定できる", seen && ListBar());
+            if (at > 0)
+            {
+                Shot(w, "95-pin-bar-" + at);
+                double corner = w.WinBtns.TranslatePoint(new(w.WinBtns.ActualWidth, 0), w).X;
+                Check(n + "窓のボタンは、右上の角のまま", Math.Abs(corner - w.ActualWidth) < 1 && X(w.BarPinBtn) < X(w.WinBtns), $"{corner:0}/{w.ActualWidth:0}");
+            }
+            Press(w.PinBtn); Away();
+            bool gone = !w.Side.IsVisible; Edge();
+            seen = w.PinBtn.IsVisible; Press(w.PinBtn); Away();
+            Check(n + "一覧で、フォルダ一覧の固定を外して、また固定できる", gone && seen && ListSide());
+            w.Photos.EnsureVisible(5, false); // 戻るときは見ていた写真まで動くので、先に見える位置へ
+            double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
+            w.OpenViewer(5); Until(() => w.View.ScreenReady); Away();
+            Check(n + "1枚表示: 上のバーは一覧と同じく固定、フォルダ一覧は固定なし", ViewBar() && w.ViewPinBtn.IsVisible && !w.Side.IsVisible && w.Viewer.Margin.Left == 0);
+            string photo = w.ViewName.Text; double wide = w.View.ActualWidth;
+            Edge();
+            seen = w.PinBtn.IsVisible; Press(w.PinBtn); Away();
+            Check(n + "1枚表示: フォルダ一覧のピンが出ていて、写真に重ねず固定できる", seen && ViewSide() && Math.Abs(w.View.ActualWidth - (wide - w.Side.Width)) < 1 && w.View.IsFit && w.ViewName.Text == photo, $"{wide:0} → {w.View.ActualWidth:0}");
+            MoveMouse(w, w.Side.Width + 60, 420); Pump(300);
+            bool prev = w.PrevBtn.IsHitTestVisible && !w.NextBtn.IsHitTestVisible; MoveMouse(w, 100, 420); Pump(300);
+            Check(n + "1枚表示: 左の矢印は、写真の左端に寄せたときだけ", prev && !w.PrevBtn.IsHitTestVisible);
+            Shot(w, "96-pin-view-" + at);
+            CtrlB(); Away();
+            bool off = !w.Side.IsVisible && w.View.ActualWidth == wide; CtrlB();
+            Check(n + "1枚表示: Ctrl+Bでも切り替わる", off && ViewSide());
+            Key(w, System.Windows.Input.Key.Right); Until(() => w.View.ScreenReady); Key(w, System.Windows.Input.Key.Left); Pump(100);
+            Check(n + "1枚表示: 固定したまま前後へ進める", ViewSide() && w.ViewName.Text == photo);
+            w.CloseViewer(); Away();
+            Check(n + "一覧に戻っても、並びと固定はそのまま", ListSide() && ListBar() && w.Photos.ActualWidth == grid && w.Photos.Offset == offset, $"{grid:0}/{w.Photos.ActualWidth:0} {offset:0}/{w.Photos.Offset:0}");
+            Press(w.BarPinBtn);
+            bool held = w.BarShown; Away();
+            Check(n + "外すと、離れるまで見せてから隠れる", held && !w.TopBar.IsVisible);
+            w.OpenViewer(5); CtrlB(); w.CloseViewer(); Away(); // 次の画面を、はじめの状態から確かめる
+        }
+
+        // どの画面で変えても、ほかの画面でも同じになる
+        Go(0); Top(); Press(w.BarPinBtn); Away();
+        Go(1); bool max = ListSide() && ListBar(); Go(2);
+        Check("固定して見えているものは、端に寄せる案内に出さない", w.ToastPanel.Children.OfType<TextBlock>().Select(t => t.Text).ToArray() is { Length: > 0 } hints && !hints.Contains("メニュー") && !hints.Contains("フォルダ"));
+        Check("窓で固定すると、最大化と全画面でも固定", max && ListSide() && ListBar());
+        Press(w.PinBtn); Away(); Go(1); max = !w.Side.IsVisible; Go(0);
+        Check("全画面で外すと、窓と最大化でも外れる", max && !w.Side.IsVisible && ListBar());
+        CtrlB();
+
+        // 1枚表示から全画面にしても、固定は変わらない
+        w.OpenViewer(5); Until(() => w.View.ScreenReady); CtrlB(); Away();
+        bool window = ViewSide() && ViewBar();
+        w.ToggleFull(); Pump(400); Away();
+        Check("1枚表示のまま全画面にしても、固定は同じ", window && ViewSide() && ViewBar());
+        CtrlB(); w.ToggleFull(); Pump(400); Away();
+        Check("1枚表示でも、全画面で外すと窓でも外れる", !w.Side.IsVisible && w.Viewer.Margin.Left == 0 && ViewBar());
+        CtrlB(); w.Width = 640; Pump(400); w.UpdateLayout();
+        Check("いちばん狭い窓で両方固定しても、ボタンが切れない", w.ViewPinBtn.TranslatePoint(new(w.ViewPinBtn.ActualWidth, 0), w).X <= w.ActualWidth && w.ZoomBtn.TranslatePoint(new(0, 0), w.ViewBar).X > 44, $"{w.ZoomBtn.TranslatePoint(new(0, 0), w.ViewBar).X:0}");
+        Shot(w, "97-pin-narrow");
+        w.Width = 1360; Pump(300);
+        w.ShowOnly(root); Pump(300); w.UpdateLayout();
+        Check("固定した一覧から「このフォルダだけ表示」で、その一覧へ戻る", !w.ViewerOpen && ListSide());
+        w.Close(); Pump(200);
+        Check("設定を保存", Settings.Load() is { Sidebar: true, ViewSidebar: true, TopBarPinned: true });
+        // 画面ごとに覚えていた版の設定が残っていても、窓の固定を引き継ぐ
+        var file = Path.Combine(Settings.DataDir, "settings.json");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"Sidebar\"", "\"SidebarMax\": false, \"SidebarFull\": false, \"TopBarPinnedFull\": false, \"Sidebar\""));
+        w = Open(); Until(() => !w.Busy, 60000); w.ToggleFull(); Pump(400); w.UpdateLayout();
+        Check("次に開いたときも覚えている", ListSide() && ListBar());
         w.Close();
     }
 
@@ -477,9 +1001,9 @@ static class Program
             Shot(w, full ? "41-side-full" : "40-side");
             MoveMouse(w, 200, 200); Pump(900);
             Check(at + "一覧の上にいる間は残る", w.SideShown);
-            w.FolderList.SelectedIndex = 2; Pump(100);
+            w.ShowOnly(((FolderRow)w.FolderList.Items[2]!).Path!); Pump(100);
             Check(at + "重ねたまま絞り込める", w.SideShown && w.Photos.Items.Count is > 0 and < 60, w.CountText.Text);
-            w.FolderList.SelectedIndex = 0;
+            w.RestoreChecks();
             MoveMouse(w, 700, 300); Pump(900);
             Check(at + "離れると隠れる", !w.SideShown && !w.Side.IsVisible);
         }
@@ -493,7 +1017,8 @@ static class Program
         Check("全画面でも固定できる", !w.SideShown && w.Side.IsVisible && Grid.GetColumn(w.Side) == 0);
         Key(w, System.Windows.Input.Key.Escape); Pump(200);
         Check("F11の全画面は、一覧のEscで終わる", !w.FullOn);
-        Check("全画面で固定しても、通常の設定は変わらない", !w.Side.IsVisible);
+        Check("全画面で固定すると、通常の窓でも固定", w.Side.IsVisible && Grid.GetColumn(w.Side) == 0);
+        Pin();
         w.Close();
         Check("設定を保存", !Settings.Load().Sidebar);
     }
@@ -507,7 +1032,6 @@ static class Program
         Until(() => !w.Busy, 60000);
         w.ToggleTile(); w.UpdateLayout();
         bool Arrow(Button b) => b.IsVisible && b.IsHitTestVisible;
-        FolderRow Row(string p) => w.FolderList.Items.Cast<FolderRow>().First(r => r.Path == p);
         FolderRow All() => (FolderRow)w.FolderList.Items[0]!;
         void Press(Button b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
@@ -551,7 +1075,7 @@ static class Program
         w.View.ZoomTo(2); Pump(500);
         bool follows = Math.Abs(w.ZoomSlider.Value - Math.Log(2)) < .001;
         w.ZoomSlider.Value = w.ZoomSlider.Minimum; Pump(600);
-        Check("スライダーで拡大でき、ホイールの拡大とも連動する", atFit && actual && follows && w.View.IsFit, $"{atFit} {actual} {follows} {w.View.IsFit}");
+        Check("スライダーで拡大でき、ほかの拡大とも連動する", atFit && actual && follows && w.View.IsFit, $"{atFit} {actual} {follows} {w.View.IsFit}");
         Press(w.ViewLookBtn); Pump(300); MoveMouse(w, wide / 2, high / 2); Pump(900);
         Check("パレットは一覧と同じ中身。開いている間はバーが残る", w.Look.IsOpen && w.GapSlider.IsVisible && w.DarkOpt.IsVisible && w.ViewBar.IsVisible && w.Look.PlacementTarget == w.ViewLookBtn);
         var panel = (FrameworkElement)w.Look.Child;
@@ -573,7 +1097,7 @@ static class Program
         Check("左へ寄せると左の矢印だけ", Arrow(w.PrevBtn) && !Arrow(w.NextBtn) && !w.SideShown);
         Shot(w, "72-arrow");
         MoveMouse(w, 2, high / 2); Pump(500);
-        Check("左端でフォルダ一覧が重なって出る", w.SideShown && w.SideShift.X == 0 && w.View.ActualWidth == wide && !Arrow(w.PrevBtn) && !w.PinBtn.IsVisible && w.Side.TranslatePoint(new(0, 0), w).X == 0);
+        Check("左端でフォルダ一覧が重なって出る", w.SideShown && w.SideShift.X == 0 && w.View.ActualWidth == wide && !Arrow(w.PrevBtn) && w.PinBtn.IsVisible && w.Side.TranslatePoint(new(0, 0), w).X == 0);
         Check("フォルダ一覧が写真より手前にある", w.InputHitTest(new Point(140, high / 2)) is Visual hit && w.Side.IsAncestorOf(hit));
         Shot(w, "73-side");
 
@@ -606,9 +1130,9 @@ static class Program
 
         // 一覧へ戻る
         MoveMouse(w, 2, high / 2); Pump(500);
-        w.FolderList.SelectedItem = Row(root); Pump(200);
-        Check("フォルダを選ぶと、その一覧へ戻る", !w.ViewerOpen && w.TitleText.Text == Path.GetFileName(root) && w.Side.Parent == w.Browser && w.PinBtn.Visibility == Visibility.Visible);
-        w.FolderList.SelectedIndex = 0;
+        w.ShowOnly(Path.Combine(root, "2024")); Pump(200);
+        Check("「このフォルダだけ表示」で、その一覧へ戻る", !w.ViewerOpen && w.TitleText.Text == "2024" && w.Side.Parent == w.Browser && w.PinBtn.Visibility == Visibility.Visible);
+        w.RestoreChecks();
 
         // 一覧で固定したまま写真を開く
         if (!w.FullOn) { w.ToggleFull(); Pump(400); }
@@ -616,11 +1140,11 @@ static class Program
         Check("一覧と1枚表示で、バーの高さとボタンの位置が同じ", w.BarShown && Math.Abs(Right(w.FullBtn) - full) < 1 && Math.Abs(Right(w.WinBtns) - win) < 1 && Math.Abs(w.TopBar.ActualHeight - tall) < 1, $"{Right(w.FullBtn):0}/{full:0} {Right(w.WinBtns):0}/{win:0} {w.TopBar.ActualHeight}/{tall}");
         Shot(w, "76-list-bar");
         double[] listAt = [Right(w.GridExifBtn), Right(w.GridInfoBtn), Right(w.SizeSlider), Right(w.LookBtn), Right(w.FullBtn)];
-        MoveMouse(w, 700, 300); Pump(900); MoveMouse(w, 2, 300); Pump(300); Press(w.PinBtn); w.UpdateLayout();
+        MoveMouse(w, 700, 300); Pump(900); w.UpdateLayout();
         double grid = w.Photos.ActualWidth, offset = w.Photos.Offset;
         MoveMouse(w, wide / 2, high / 2);
         w.OpenViewer(3); Pump(300);
-        Check("全画面の一覧で固定していても、写真だけ", !w.SideShown && !w.ViewBar.IsVisible && w.View.ActualWidth == wide);
+        Check("一覧でフォルダ一覧を固定していても、1枚表示は写真だけ", !w.SideShown && !w.ViewBar.IsVisible && w.View.ActualWidth == wide);
         MoveMouse(w, 2, high / 2); Pump(500); w.UpdateLayout();
         Check("裏の一覧の並びは動かない", w.SideShown && w.Photos.ActualWidth == grid, $"{grid} / {w.Photos.ActualWidth}");
         Key(w, System.Windows.Input.Key.Escape); Pump(300); w.UpdateLayout();
@@ -710,7 +1234,7 @@ static class Program
         Check("固定中も、情報の位置が同じ", Math.Abs(w.InfoPanel.TranslatePoint(new(0, 0), w).Y - y) < 1, $"{y} {w.InfoPanel.TranslatePoint(new(0, 0), w).Y}");
         Shot(w, "92-view-pinned");
         w.ToggleFull(); Pump(400); w.UpdateLayout();
-        Check("全画面では、固定していても写真だけ", !w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
+        Check("窓で固定すると、全画面でも出たまま", w.ViewBar.IsVisible && Math.Abs(w.View.ActualHeight - (w.Viewer.ActualHeight - w.ViewBar.ActualHeight)) < 1, $"{w.View.ActualHeight}/{w.Viewer.ActualHeight}");
         w.ToggleFull(); Pump(400);
         MoveMouse(w, 600, 20); Press(w.ViewPinBtn); w.UpdateLayout();
         Check("1枚表示でも固定を外せて、離れるまで見せる", w.ViewBar.IsVisible && w.View.ActualHeight == w.Viewer.ActualHeight);
@@ -903,6 +1427,7 @@ static class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     /// <summary>WPFではなくWindowsから見て、表示されているか。</summary>
     static bool Visible(Window w) => IsWindowVisible(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern bool CreateHardLink(string to, string from, IntPtr none);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr wp, IntPtr lp);
 
     static void Zoom(string root)
@@ -943,6 +1468,43 @@ static class Program
             var gaps = times.Prepend(0).Zip(times, (a, b) => b - a).ToArray();
             Console.WriteLine($"     {(i % 2 == 0 ? "拡大" : "戻す")} 呼び出し {call:0}ms / コマ間隔 最大 {gaps.Max():0}ms / GC {GC.CollectionCount(2) - gc} / {string.Join(" ", gaps.Take(16).Select(g => g.ToString("0")))}");
         }
+        w.Close();
+    }
+
+    /// <summary>ホイールで素早く通り過ぎても、途中が黒くならず、止まった写真と一覧がすぐに出る。</summary>
+    static void Fast(string work)
+    {
+        Console.WriteLine("-- 素早い移動");
+        Process.GetCurrentProcess().ProcessorAffinity = 0xF; // 速いPCでも差が出るように
+        var root = Path.Combine(work, "fast");
+        Directory.CreateDirectory(root);
+        var one = Path.Combine(root, "000.jpg");
+        if (!File.Exists(one)) Samples.MakeNoise(one, 6000, 4000);
+        const int all = 300;
+        for (int i = 1; i < all; i++) if (Path.Combine(root, $"{i:000}.jpg") is var to && !File.Exists(to)) CreateHardLink(to, one, 0); // 中身は1枚分しか場所を取らない
+        var w = Open();
+        w.AddRoots([root]);
+        Until(() => w.LibraryCount == all && !w.Busy, 90000); // 小さな画像も作り終えるまで待つ
+        w.ToggleTile(); w.SizeSlider.Value = Math.Log(400); Pump(500);
+        int black = 0, n = 0;
+        void Run(int d) { black = n = 0; for (int i = 0; i < 150; i++) { w.Step(d); Pump(25); n++; if (w.View.Shown == null) black++; } }
+        double Wait(Func<bool> f) { var sw = Stopwatch.StartNew(); return Until(f, 20000) ? sw.Elapsed.TotalMilliseconds : 99999; }
+        w.OpenViewer(20); Until(() => w.View.ScreenReady); Pump(600);
+        Run(1);
+        double wait = Wait(() => w.View.ScreenReady);
+        Check("素早く送っている間も、黒くならない", black <= n / 20, $"黒 {black} / {n}回");
+        Check("止まった写真は、すぐにはっきり出る", wait < 1000, $"{wait:0}ms");
+        Pump(500); Run(-1);
+        wait = Wait(() => w.View.ScreenReady);
+        Check("戻るときも同じ", black <= n / 20 && wait < 1000, $"黒 {black} / {n}回 {wait:0}ms");
+        Pump(500); Run(1);
+        w.SizeSlider.Value = w.SizeSlider.Minimum;
+        w.CloseViewer(); w.UpdateLayout();
+        int Holes() { int k = 0; for (double y = 5; y < w.Photos.ActualHeight; y += 40) for (double x = 5; x < w.Photos.ActualWidth; x += 40) if (w.Photos.HitTest(new(x, y)) is >= 0 and var i && w.Photos.Loader!.Get(w.Photos.Items[i], ThumbSize.Small) == null) k++; return k; }
+        int first = Holes();
+        wait = Wait(() => Holes() == 0);
+        Check("素早く送ってすぐ一覧に戻っても、穴あきのままにならない", wait < 1000, $"はじめ {first}か所 → {wait:0}ms");
+        Shot(w, "99-fast-list");
         w.Close();
     }
 
@@ -1046,13 +1608,13 @@ static class Program
         var old = new Photo(a, ph.Size, ph.MtimeUtc - 10000000, false).With(ph.W, ph.H, 1, null);
         var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var cache = (System.Collections.IDictionary)typeof(PhotoView).GetField("_cache", bf)!.GetValue(w.View)!;
-        var slow = new TaskCompletionSource<BitmapSource?>();
+        var slow = new TaskCompletionSource<(BitmapSource?, string?, bool)>();
         cache[(string)typeof(PhotoView).GetMethod("CacheKey", bf)!.Invoke(w.View, [old])!] = slow.Task;
         w.View.Show(old, null, null); Pump(100);
         w.View.Show(ph, null, null); Until(() => w.View.ScreenReady); Pump(200);
         var fresh = w.View.Shown;
         var stale = BitmapSource.Create(30, 20, 96, 96, PixelFormats.Bgr24, null, new byte[1800], 90); stale.Freeze();
-        slow.SetResult(stale); Pump(300);
+        slow.SetResult((stale, null, false)); typeof(PhotoView).GetMethod("LoadAll", bf)!.Invoke(w.View, null); Pump(300); // 読み終えると呼ばれる処理
         Check("書き出し直した写真を、古い画像で上書きしない", fresh != null && ReferenceEquals(w.View.Shown, fresh));
 
         // このスレッドの中だけで、Ctrlを押したことにする
@@ -1102,7 +1664,7 @@ static class Program
         Console.WriteLine("-- 壊れにくさ");
         var file = Path.Combine(Settings.DataDir, "settings.json");
         Directory.CreateDirectory(Settings.DataDir);
-        File.WriteAllText(file, """{ "Roots": null, "FolderRules": null, "Sort": 99, "Group": -1, "Theme": 7, "Gap": "NaN", "RowHeight": "Infinity", "Width": -5 }""");
+        File.WriteAllText(file, """{ "Roots": null, "FolderRules": null, "FolderOrder": { "x": null }, "Sort": 99, "Group": -1, "Theme": 7, "Gap": "NaN", "RowHeight": "Infinity", "Width": -5 }""");
         Open().Close();
         Check("扱えない値の設定でも起動する", Settings.Load() is { Sort: SortMode.Newest, Gap: 4 });
         File.WriteAllText(file, "{ \"Roots\": [\"C:");
@@ -1146,11 +1708,12 @@ static class Program
         Check("戻った後に増えた写真も、自動で出る", Until(() => w.LibraryCount == 6, 8000), w.LibraryCount);
         Until(() => !w.Busy);
 
-        // 選んでいたフォルダの名前が変わる
-        w.GoToFolder(Path.Combine(a, "sub")); Pump(100);
+        // 1つだけ表示していたフォルダがなくなる(別の場所へ移る)
+        w.ShowOnly(Path.Combine(a, "sub")); Pump(100);
         int one = w.Photos.Items.Count;
-        Directory.Move(Path.Combine(a, "sub"), Path.Combine(a, "sub2"));
-        Check("選んでいたフォルダがなくなったら、全部の表示に戻る", one == 1 && Until(() => w.Photos.Items.Count == 6, 8000), $"{one} → {w.Photos.Items.Count}");
+        Directory.Move(Path.Combine(a, "sub"), Path.Combine(b, "sub2"));
+        bool empty = Until(() => w.Photos.Items.Count == 0 && w.EmptyText.Text == "すべてのフォルダが非表示", 8000); Until(() => w.LibraryCount == 6 && !w.Busy, 8000); w.RestoreChecks();
+        Check("1つだけ表示していたフォルダがなくなっても、元のチェックに戻せる", one == 1 && empty && w.Photos.Items.Count == 6, $"{one} {empty} → {w.Photos.Items.Count}");
 
         // 絞り込みの解除
         w.Search.Text = "b2.jpg"; Pump(400);
@@ -1224,6 +1787,133 @@ static class Program
     }
 
     /// <summary>更新の判定と入れ替え。GitHubにはつながない。</summary>
+    /// <summary>ゴミ箱への移動。確認用に写した写真だけを動かし、最後に全部元へ戻す。</summary>
+    static void Trash(string photos)
+    {
+        Console.WriteLine("-- ゴミ箱への移動");
+        var root = Path.Combine(_work, "trash");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        string a = Path.Combine(root, "A"), b = Path.Combine(root, "B");
+        Directory.CreateDirectory(a); Directory.CreateDirectory(b);
+        var from = Directory.EnumerateFiles(photos, "*.jpg", SearchOption.AllDirectories).Where(f => !f.Contains("broken")).Order().Take(5).ToArray();
+        for (int i = 0; i < 5; i++) File.Copy(from[i], Path.Combine(i < 4 ? a : b, $"p{i}.jpg"));
+        File.WriteAllText(Path.Combine(a, "p1.ARW"), "raw");
+        var w = Open();
+        w.AddRoots([root]); Until(() => !w.Busy, 60000);
+        w.SetView(SortMode.Name, GroupMode.None); w.UpdateLayout();
+        string Names() => string.Join(" ", w.Photos.Items.Select(p => p.Name[..2]));
+        int Files() => Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length;
+        void CtrlZ() { var k = new byte[256]; k[0x11] = k[0xA2] = 0x80; SetKeyboardState(k); Key(w, System.Windows.Input.Key.Z); SetKeyboardState(new byte[256]); }
+        void Del() => Key(w, System.Windows.Input.Key.Delete);
+        string Said() => string.Join(" ", w.ToastPanel.Children.Cast<FrameworkElement>().Select(c => c is Border x ? ((TextBlock)x.Child).Text : ((TextBlock)c).Text));
+        void Click(Button x) { x.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(300); }
+        void Flip() { w.TrashOpt.IsChecked = !w.TrashOpt.IsChecked; w.TrashOpt.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(300); }
+        bool Offered(ContextMenu m) { m.IsOpen = true; Pump(150); bool on = m.Items.OfType<MenuItem>().Single(x => (string)x.Header == "ゴミ箱に移動").Visibility == Visibility.Visible; m.IsOpen = false; Pump(100); return on; }
+
+        // 許可するまで
+        w.Photos.Current = 0;
+        Del(); Pump(400);
+        Check("最初はオフで、Deleteもメニューも出ない", Files() == 5 && !Offered(w.Photos.ContextMenu) && !Offered(w.View.ContextMenu));
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300);
+        PanelShot(w, "91-trash-off");
+        Flip();
+        Check("オンにすると、先に確認を出す", w.AskTrash.IsVisible && !w.Look.IsOpen && !Settings.Load().AllowTrash);
+        Shot(w, "92-trash-ask");
+        Del(); Key(w, System.Windows.Input.Key.Right); Pump(200);
+        Check("確認の裏では、キーが効かない", w.AskTrash.IsVisible && Files() == 5 && w.Photos.Current == 0);
+        w.Width = 640; w.Height = 420; Pump(200); Shot(w, "92-trash-ask-small");
+        var at = w.AskYesBtn.TranslatePoint(new(w.AskYesBtn.ActualWidth, w.AskYesBtn.ActualHeight), (FrameworkElement)w.Content);
+        Check("小さい窓でも、ボタンが収まる", at.X < w.ActualWidth && at.Y < ((FrameworkElement)w.Content).ActualHeight, at);
+        w.Width = 1360; w.Height = 860; Pump(200);
+        Key(w, System.Windows.Input.Key.Escape); Pump(300);
+        Check("Escならオフのまま設定に戻る", !w.AskTrash.IsVisible && w.Look.IsOpen && w.TrashOpt.IsChecked == false && !Settings.Load().AllowTrash);
+        Flip(); Click(w.AskNoBtn);
+        Check("キャンセルでもオフのまま", w.TrashOpt.IsChecked == false && !Settings.Load().AllowTrash);
+        Flip(); Click(w.AskYesBtn);
+        Check("許可するとオンになり、保存される", w.Look.IsOpen && w.TrashOpt.IsChecked == true && Settings.Load().AllowTrash);
+        PanelShot(w, "93-trash-on");
+        w.Look.IsOpen = false; Pump(300);
+        Check("メニューに出る", Offered(w.Photos.ContextMenu) && Offered(w.View.ContextMenu));
+        w.Photos.ContextMenu.IsOpen = true; Pump(300); MenuShot(w.Photos.ContextMenu, "94-trash-menu"); w.Photos.ContextMenu.IsOpen = false; Pump(200);
+
+        // 一覧
+        w.Photos.Focus(); w.Photos.Current = -1;
+        Del(); Pump(400);
+        Check("写真を選んでいなければ、何も起きない", Files() == 5);
+        w.Photos.Current = 1;
+        long size = new FileInfo(Path.Combine(a, "p1.jpg")).Length; var time = File.GetLastWriteTimeUtc(Path.Combine(a, "p1.jpg"));
+        Del(); Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(300);
+        Check("続けて押しても、移すのは1枚だけ", Files() == 4 && Names() == "p0 p2 p3 p4" && !File.Exists(Path.Combine(a, "p1.jpg")), Names());
+        Check("次の写真を選び、戻し方を案内する", w.Photos.Current == 1 && Said() == "ゴミ箱に移動しました Ctrl+Z 元に戻す", Said());
+        Check("同じ名前のRAWは残る", File.Exists(Path.Combine(a, "p1.ARW")));
+        Shot(w, "95-trash-toast");
+        Pump(2500); Until(() => !w.Busy, 20000);
+        Check("調べ直しても、写真は戻ってこない", Names() == "p0 p2 p3 p4", Names());
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(100);
+        var back = new FileInfo(Path.Combine(a, "p1.jpg"));
+        Check("Ctrl+Zで、同じ場所に同じ写真が戻る", Names() == "p0 p1 p2 p3 p4" && back.Exists && back.Length == size && back.LastWriteTimeUtc == time && w.Photos.Current == 1, Names());
+
+        // 1枚表示
+        w.OpenViewer(2); Until(() => w.View.ScreenReady);
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(300);
+        Check("1枚表示では次の写真へ進む", w.ViewerOpen && w.ViewName.Text == "p3.jpg" && Files() == 4, w.ViewName.Text);
+        w.Step(1); Until(() => w.View.ScreenReady);
+        Del(); Until(() => w.Photos.Items.Count == 3, 10000); Pump(300);
+        Check("最後の写真なら前へ戻る", w.ViewerOpen && w.ViewName.Text == "p3.jpg" && Files() == 3, w.ViewName.Text);
+        CtrlZ(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        Check("戻すと、その写真を表示する", w.ViewName.Text == "p4.jpg", w.ViewName.Text);
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(200);
+        Check("続けて戻せる", w.ViewName.Text == "p2.jpg" && Files() == 5, w.ViewName.Text);
+        w.CloseViewer();
+        w.ShowOnly(b); w.OpenViewer(0); Until(() => w.View.ScreenReady);
+        Del(); Until(() => !w.ViewerOpen, 10000); Pump(200);
+        Check("最後の1枚を移したら、一覧に戻る", !w.ViewerOpen && Files() == 4);
+        CtrlZ(); Until(() => Files() == 5, 10000); Pump(200);
+
+        // 並べ替えと混ぜる
+        w.RestoreChecks(); Pump(100);
+        string Order() => string.Join(" ", w.FolderList.Items.Cast<FolderRow>().First(r => r.IsRoot).Children.Select(r => r.Name));
+        w.Photos.Current = 0;
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        w.FolderList.UpdateLayout(); w.MoveFolder(b, 0);
+        bool moved = Order() == "B A";
+        CtrlZ(); Pump(300);
+        Check("最後にした並べ替えから戻す", moved && Order() == "A B" && Files() == 4, Order());
+        CtrlZ(); Until(() => w.Photos.Items.Count == 5, 10000); Pump(200);
+        Check("その次に、写真を戻す", Files() == 5);
+
+        // うまくいかないとき
+        w.Photos.Current = 0;
+        var first = Path.Combine(a, "p0.jpg");
+        using (File.Open(first, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Del(); Until(() => Said() == "ゴミ箱に移動できませんでした", 15000);
+            Check("ほかのソフトが使っている写真は、残して知らせる", File.Exists(first) && w.Photos.Items.Count == 5 && Said() == "ゴミ箱に移動できませんでした", Said());
+        }
+        Del(); Until(() => w.Photos.Items.Count == 4, 10000); Pump(200);
+        File.WriteAllText(first, "別のファイル");
+        var bin = w.NextRestore!;
+        CtrlZ(); Until(() => Said() == "元に戻せませんでした", 10000);
+        Check("同じ名前のファイルができていたら、上書きしない", File.ReadAllText(first) == "別のファイル" && Said() == "元に戻せませんでした", Said());
+        File.Delete(first); RecycleBin.Restore(bin, first); // 確認用の写真を、ゴミ箱に残さない
+        Check("ゴミ箱に控えも残らない", File.Exists(first) && !File.Exists(bin) && !File.Exists(Path.Combine(Path.GetDirectoryName(bin)!, "$I" + Path.GetFileName(bin)[2..])));
+        var unc = @"\\localhost\" + first[0] + "$" + Path.Combine(a, "p2.jpg")[2..];
+        if (File.Exists(unc)) Check("ゴミ箱のない場所では、消さずに残す", !RecycleBin.Move(unc).GetAwaiter().GetResult().Ok && File.Exists(unc));
+        else Console.WriteLine("SKIP ゴミ箱のない場所(ネットワーク)を用意できない");
+
+        // オフに戻す
+        w.OpenLook(System.Windows.Controls.Primitives.PlacementMode.Bottom); Pump(300); Flip();
+        Check("オフは確認なしで、すぐ効く", !w.AskTrash.IsVisible && !Settings.Load().AllowTrash && !Offered(w.Photos.ContextMenu));
+        w.Look.IsOpen = false; w.Close();
+    }
+    static void MenuShot(ContextMenu m, string name)
+    {
+        var r = new RenderTargetBitmap((int)(m.ActualWidth * 1.5), (int)(m.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
+        r.Render(m);
+        var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(r));
+        using var fs = File.Create(Path.Combine(_work, name + ".png")); e.Save(fs);
+    }
+
     static void Update(string photos)
     {
         Console.WriteLine("-- 更新");

@@ -8,7 +8,11 @@ namespace Hitome;
 /// <summary>1枚表示。画面サイズ版を先に出し、拡大したときだけ原寸を読む。前後の写真は先読みする。</summary>
 sealed class PhotoView : FrameworkElement
 {
-    readonly Dictionary<string, Task<BitmapSource?>> _cache = [];
+    const int MaxLoads = 3;
+    readonly Dictionary<string, Task<(BitmapSource? Image, string? Error, bool Away)>> _cache = [];
+    int _loading;
+    string? _loaded; // 読み終えて、画面に反映したもの
+    volatile bool _thumbQueued;
     Photo? _photo;
     Photo? _next, _prev;
     BitmapSource? _screen, _full, _pendingFull, _thumb;
@@ -88,6 +92,8 @@ sealed class PhotoView : FrameworkElement
     {
         (_photo, _next, _prev) = (p, next, prev);
         _full = _pendingFull = _screen = null;
+        _loaded = null;
+        foreach (var (k, t) in _cache.ToArray()) if (t is { IsCompleted: true, Result.Image: null }) _cache.Remove(k); // 読めなかったものは、開くたびに試し直す
         Error = null;
         Unreachable = false;
         _thumb = Loader?.Get(p, ThumbSize.Normal);
@@ -105,9 +111,10 @@ sealed class PhotoView : FrameworkElement
     {
         if (_photo is not { } p || Box.W < 8) return;
         Trim(p, _next, _prev);
-        Load(p, true);
-        if (_next != null) Load(_next, false);
-        if (_prev != null) Load(_prev, false);
+        Load(p, MaxLoads);
+        // 先読みで、見ている写真の分までふさがない。勝手にダウンロードもしない
+        if (_next is { Cloud: false }) Load(_next, MaxLoads - 1);
+        if (_prev is { Cloud: false }) Load(_prev, MaxLoads - 1);
     }
 
     public void Clear()
@@ -119,6 +126,7 @@ sealed class PhotoView : FrameworkElement
         _armed = false;
         _fulls.Clear();
         _cache.Clear();
+        _loaded = null;
         InvalidateVisual();
     }
 
@@ -130,29 +138,67 @@ sealed class PhotoView : FrameworkElement
         foreach (var k in _cache.Keys.Where(k => !keys.Contains(k)).ToArray()) _cache.Remove(k);
     }
 
-    async void Load(Photo p, bool show)
+    /// <summary>
+    /// 見ている写真、次、前の順に読む。素早く送ると読み終わる前に通り過ぎるので、同時に読む数を限り、空いたらその時点で要るものから読む。
+    /// </summary>
+    async void Load(Photo p, int limit)
     {
-        if (!show && p.Cloud) return; // 先読みで勝手にダウンロードしない
-        var (w, h) = Box;
         var key = CacheKey(p);
-        string? error = null;
-        bool away = false;
         if (!_cache.TryGetValue(key, out var task))
-            _cache[key] = task = Task.Run(() =>
-            {
-                try { return (BitmapSource?)Imaging.Load(p, w, h); }
-                catch (Exception e) { error = e.Message; away = e is IOException or UnauthorizedAccessException; return null; }
-            });
-        var b = await task;
-        if (b == null) _cache.Remove(key); // 次に開いたとき再試行
-        if (!show || _photo?.Key != p.Key) return;
+        {
+            if (p.Cloud) task = Fetch(p); // 取り寄せは時間がかかるので、ほかの写真を待たせない
+            else if (_loading >= limit) return; // どれかを読み終えると、もう一度ここへ来る
+            else { _loading++; task = Read(p); }
+            _cache[key] = task;
+            await task;
+            if (!p.Cloud) _loading--;
+            LoadAll();
+            return;
+        }
+        if (_photo?.Key != p.Key || !task.IsCompleted || _loaded == key) return;
+        _loaded = key;
+        var (b, error, away) = task.Result;
         Swap(() => _screen = b);
         Unreachable = b == null && away;
-        if (b == null) Error = "この写真は表示できません" + (error == null ? "" : "\n" + error);
+        Error = b != null ? null : "この写真は表示できません" + (error == null ? "" : "\n" + error);
         if (_fit && !_animating) ResetFit();
         else if (!_fit) LoadFull();
         InvalidateVisual();
         Changed?.Invoke();
+    }
+
+    /// <summary>ほかの処理の順番待ちに巻き込まれないよう、専用のスレッドで読む。</summary>
+    Task<(BitmapSource?, string?, bool)> Read(Photo p)
+    {
+        var (w, h) = Box;
+        return Task.Factory.StartNew<(BitmapSource?, string?, bool)>(() =>
+        {
+            try { return (Imaging.Load(p, w, h), null, false); }
+            catch (Exception e) { return (null, e.Message, e is IOException or UnauthorizedAccessException); }
+        }, default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>オンラインのみの写真は、通り過ぎただけでダウンロードしないよう、少し止まってから取り寄せる。</summary>
+    async Task<(BitmapSource?, string?, bool)> Fetch(Photo p)
+    {
+        await Task.Delay(250);
+        return _photo?.Key == p.Key ? await Read(p) : default;
+    }
+
+    /// <summary>小さな画像が届いた。大きい方が届くまでの間、代わりに見せる。</summary>
+    public void QueueThumb()
+    {
+        if (_thumbQueued) return;
+        _thumbQueued = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, () =>
+        {
+            _thumbQueued = false;
+            if (_photo is not { } p || Shown is { } s && s != _thumb || Loader?.Get(p, ThumbSize.Normal) is not { } b || b == _thumb) return;
+            Swap(() => _thumb = b);
+            if (_fit && !_animating) ResetFit();
+            InvalidateVisual();
+            Changed?.Invoke();
+        });
     }
 
     async void LoadFull()
@@ -320,12 +366,6 @@ sealed class PhotoView : FrameworkElement
         }
         InvalidateVisual();
         Moved?.Invoke();
-    }
-
-    protected override void OnMouseWheel(MouseWheelEventArgs e)
-    {
-        ZoomBy(Math.Pow(1.0018, e.Delta), e.GetPosition(this));
-        e.Handled = true;
     }
 
     bool _armed;

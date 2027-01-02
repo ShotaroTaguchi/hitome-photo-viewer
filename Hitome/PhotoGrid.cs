@@ -24,7 +24,7 @@ sealed class PhotoGrid : FrameworkElement
 
     // 写真の上に重ねる色は、配色によらず同じにする
     static readonly Typeface Heading = new("Noto Serif JP, Yu Mincho, Sitka Heading");
-    static readonly Typeface Regular = new("Segoe UI Variable Text, Noto Sans JP, Yu Gothic UI");
+    static readonly Typeface Regular = new("Noto Sans JP, Segoe UI Variable Text, Yu Gothic UI");
 
     static Brush Frozen(string c) { var b = (Brush)new BrushConverter().ConvertFromString(c)!; b.Freeze(); return b; }
 
@@ -151,8 +151,11 @@ sealed class PhotoGrid : FrameworkElement
         _groups = groups;
         _hover = -1;
         _current = cur == null ? -1 : IndexOf(cur);
+        double rest = _animating && !toTop ? _target - _offset : 0;
         Layout();
         Restore(mark);
+        // 読み込み中などに写真が増減しても、スクロールをその場で止めない
+        if (rest != 0) (_target, _mark) = (Math.Clamp(_offset + rest, 0, MaxOffset), null);
         Pointed?.Invoke();
     }
 
@@ -383,6 +386,7 @@ sealed class PhotoGrid : FrameworkElement
             for (int r = Math.Max(0, a); r < Math.Min(b, _rows.Count); r++)
                 for (int i = _rows[r].Start; i < _rows[r].Start + _rows[r].Count; i++) yield return Items[i];
         }
+        if (!IsVisible) return; // 1枚表示の裏では、そちらの写真を先に読む
         int page = Math.Max(1, last - first);
         Loader.Want(Rows(first, last).ToArray(), Rows(last, last + page).Concat(Rows(first - page / 2, first)), size);
         if (_exif) Exifs.Want(Rows(first, last + page).Concat(Rows(first - page / 2, first)));

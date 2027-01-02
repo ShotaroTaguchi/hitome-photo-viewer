@@ -26,8 +26,14 @@ sealed class Library : IDisposable
 
     /// <summary>写真一覧が変わった(バックグラウンドスレッドから呼ばれる)。</summary>
     public event Action<Photo[]>? Changed;
+    /// <summary>フォルダの名前が変わった(元のパス、新しいパス)。同じ親の中での変更だけで、写真一覧より先に届く。</summary>
+    public event Action<string, string>? Renamed;
+    readonly object _publish = new();
+    int _renames;
     /// <summary>進捗表示。null で完了。</summary>
     public event Action<string?>? Status;
+    /// <summary>登録フォルダを変えた回数。変える前の「完了」が遅れて届いても、見分けられるように。</summary>
+    public volatile int Round;
 
     public Library(ThumbStore store)
     {
@@ -44,7 +50,7 @@ sealed class Library : IDisposable
 
     public void SetRoots(IEnumerable<string> roots, bool publishKnown = false)
     {
-        lock (_lock) _roots = roots.ToArray();
+        lock (_lock) { _roots = roots.ToArray(); Round++; }
         _unwatchable.Clear();
         if (publishKnown && !_known.IsEmpty)
             Changed?.Invoke(_known.Values.Where(p => _roots.Any(r => IsUnder(p.Path, r))).ToArray());
@@ -109,8 +115,75 @@ sealed class Library : IDisposable
         }
     }
 
+    /// <summary>
+    /// 開いている間に、フォルダの名前が変わった。索引も移しておき、写真を読み直さずに済ませる。
+    /// 変わる前から続いている走査の結果は、もう古いので出さない。このあと必ず調べ直す。
+    /// </summary>
+    void Rename(string from, string to)
+    {
+        if (!string.Equals(Path.GetDirectoryName(from), Path.GetDirectoryName(to), StringComparison.OrdinalIgnoreCase)) return;
+        lock (_publish)
+        {
+            _renames++;
+            foreach (var p in _known.Values)
+                if (IsUnder(p.Path, from) && _known.TryRemove(p.Path, out _)) { var q = p.Moved(from, to); _known[q.Path] = q; }
+            Renamed?.Invoke(from, to);
+        }
+    }
+
+    /// <summary>写真をゴミ箱に移した。続いている走査の結果にはまだ載っているので、出さずに調べ直す。</summary>
+    public void Forget(Photo p)
+    {
+        lock (_publish) { _renames++; _known.TryRemove(p.Path, out _); }
+        RescanSoon();
+    }
+
+    /// <summary>ゴミ箱から戻した。</summary>
+    public void Remember(Photo p)
+    {
+        lock (_publish) { _renames++; _known[p.Path] = p; }
+        RescanSoon();
+    }
+
+    /// <summary>名前が変わったのはフォルダか。続けて変えると、知らせが届くころには新しい名前もないことがあるので、元の名前の下に写真があったかも見る。</summary>
+    bool WasFolder(string from, string to) => Directory.Exists(to)
+        || (!File.Exists(to) && _known.Values.Any(p => p.Path.Length > from.Length && IsUnder(p.Path, from)));
+
+    /// <summary>閉じている間などに名前が変わったフォルダを探す。同じ親の中で、消えたものと増えたものの写真がすべて同じで、組み合わせが1つに決まるときだけ。</summary>
+    static List<(string From, string To)> FindRenames(string[] roots, ICollection<Photo> before, Dictionary<string, Photo> now)
+    {
+        var result = new List<(string, string)>();
+        var old = new HashSet<string>(before.Select(p => p.Path), StringComparer.OrdinalIgnoreCase);
+        Photo[] gone = before.Where(p => !now.ContainsKey(p.Path)).ToArray(), came = now.Values.Where(p => !old.Contains(p.Path)).ToArray();
+        if (gone.Length == 0 || came.Length == 0) return result;
+        foreach (var root in roots.Select(Path.TrimEndingDirectorySeparator))
+        {
+            HashSet<string> Tree(IEnumerable<Photo> photos)
+            {
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var dir in photos.Select(p => p.Dir).Distinct(StringComparer.OrdinalIgnoreCase))
+                    if (IsUnder(dir, root))
+                        for (var d = dir; d != null && set.Add(d) && d.Length > root.Length; d = Path.GetDirectoryName(d)) { }
+                return set;
+            }
+            HashSet<string> was = Tree(before), has = Tree(now.Values);
+            // 親はそのままで、そのフォルダだけがなくなった(増えた)もの
+            ILookup<(string, string), string> Only(HashSet<string> a, HashSet<string> b, Photo[] photos) => a
+                .Where(d => !b.Contains(d) && Path.GetDirectoryName(d) is { } up && a.Contains(up) && b.Contains(up))
+                .ToLookup(d => (Path.GetDirectoryName(d)!.ToUpperInvariant(), string.Join('\n', photos.Where(p => IsUnder(p.Path, d))
+                    .Select(p => $"{p.Path[d.Length..].ToUpperInvariant()}|{p.Size}|{p.MtimeUtc}").Order(StringComparer.Ordinal))));
+            var to = Only(has, was, came);
+            foreach (var g in Only(was, has, gone))
+                if (g.Count() == 1 && to[g.Key].ToArray() is [var one]) result.Add((g.First(), one));
+        }
+        return result;
+    }
+
     void Scan(string[] roots, CancellationToken ct)
     {
+        int seq;
+        lock (_publish) seq = _renames;
+        void Publish(Photo[] photos) { lock (_publish) if (seq == _renames) Changed?.Invoke(photos); }
         Status?.Invoke("フォルダを確認中…");
         var found = new Dictionary<string, Photo>(StringComparer.OrdinalIgnoreCase);
         bool allOnline = true;
@@ -154,12 +227,21 @@ sealed class Library : IDisposable
                 if (no || File.Exists(p.Path)) found[p.Path] = p;
             }
         }
+        var renames = FindRenames(roots, _known.Values, found);
+        lock (_publish)
+        {
+            if (seq != _renames) throw new OperationCanceledException(); // 調べている間に名前が変わった。すぐに調べ直す
+            foreach (var (from, to) in renames) Renamed?.Invoke(from, to);
+        }
+        foreach (var (from, to) in renames)
+            foreach (var p in _known.Values)
+                if (IsUnder(p.Path, from) && found.TryGetValue(to + p.Path[from.Length..], out var n)) found[n.Path] = p.At(n);
         _retry = false;
         foreach (var path in _known.Keys) if (!found.ContainsKey(path)) _known.TryRemove(path, out _);
         foreach (var (path, p) in found) _known[path] = p;
 
         var all = found.Values.ToArray();
-        Changed?.Invoke((Photo[])all.Clone());
+        Publish((Photo[])all.Clone());
 
         // 撮影日時と寸法の読み取り
         var todo = Enumerable.Range(0, all.Length).Where(i => !all[i].HasMeta && !all[i].Cloud)
@@ -177,10 +259,10 @@ sealed class Library : IDisposable
             }, () =>
             {
                 Status?.Invoke($"写真を読み込み中 {done:N0} / {todo.Length:N0}");
-                Changed?.Invoke((Photo[])all.Clone());
+                Publish((Photo[])all.Clone());
                 if (saved.ElapsedMilliseconds > 30000) { SaveIndex((Photo[])all.Clone()); saved.Restart(); } // 途中で閉じても、続きから始められる
             });
-            Changed?.Invoke((Photo[])all.Clone());
+            Publish((Photo[])all.Clone());
         }
         SaveIndex(all);
 
@@ -198,7 +280,7 @@ sealed class Library : IDisposable
             }, () => Status?.Invoke($"サムネイルを作成中 {made:N0} / {missing.Length:N0}"));
         }
         if (allOnline) _store.Prune(all, ct);
-        Status?.Invoke(null);
+        lock (_lock) if (ReferenceEquals(roots, _roots)) Status?.Invoke(null);
     }
 
     static void RunWorkers(int threads, int count, CancellationToken ct, Action<int> work, Action tick)
@@ -275,9 +357,11 @@ sealed class Library : IDisposable
                     void On(object s, FileSystemEventArgs e)
                     {
                         if (IsUnder(e.FullPath, Settings.DataDir)) return;
+                        bool renamed = e is RenamedEventArgs { OldFullPath: { } old } && WasFolder(old, e.FullPath);
+                        if (renamed) Rename(((RenamedEventArgs)e).OldFullPath, e.FullPath);
                         bool folderEvent = e.ChangeType != WatcherChangeTypes.Changed && !Path.HasExtension(e.FullPath);
-                        if (folderEvent || Imaging.IsPhoto(e.FullPath)
-                            || (e is RenamedEventArgs n && (Imaging.IsPhoto(n.OldFullPath) || Directory.Exists(n.FullPath)))
+                        if (renamed || folderEvent || Imaging.IsPhoto(e.FullPath)
+                            || (e is RenamedEventArgs n && Imaging.IsPhoto(n.OldFullPath))
                             || (e.ChangeType is WatcherChangeTypes.Deleted or WatcherChangeTypes.Created && !File.Exists(e.FullPath)))
                             RescanSoon();
                     }
