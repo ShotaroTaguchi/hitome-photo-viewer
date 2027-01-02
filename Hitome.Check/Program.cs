@@ -1955,8 +1955,10 @@ static class Program
         double wide = w.View.ImageWidth;
         Until(() => w.View.FullReady); Pump(100);
         Check("寸法が分からなくても、原寸に替わるときに跳ばない", w.View.FullReady && Math.Abs(w.View.ImageWidth / wide - 1) < 0.01, $"{wide:0} → {w.View.ImageWidth:0}");
-        w.View.Fit(); Pump(900);
-        Check("全体表示に戻すと元の大きさ", Math.Abs(w.View.VisibleRect.Width / fit.Width - 1) < 0.01, $"{fit.Width:0} → {w.View.VisibleRect.Width:0}");
+        // 画面の更新が遅いと動きもゆっくり進むので、時間で区切らず、終わるまで待つ
+        var moving = typeof(PhotoView).GetField("_animating", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        w.View.Fit(); bool settled = Until(() => !(bool)moving.GetValue(w.View)!, 10000);
+        Check("全体表示に戻すと元の大きさ", settled && Math.Abs(w.View.VisibleRect.Width / fit.Width - 1) < 0.01, $"{fit.Width:0} → {w.View.VisibleRect.Width:0}");
         w.CloseViewer();
 
         w.Search.Text = "b2.jpg"; Pump(400);
