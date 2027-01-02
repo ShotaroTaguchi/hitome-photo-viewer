@@ -626,13 +626,12 @@ static class Program
         const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         void Hold(bool on) { var k = new byte[256]; if (on) k[1] = 0x80; SetKeyboardState(k); }
         // つかんだまま順に動かし、そのたびの幅を返す。裏のデスクトップでの捕捉は、並び替えの確認と同じやり方
-        bool byGrip = false;
         double[] Drag(params double[] by)
         {
             Pump(550); w.UpdateLayout();
             var source = PresentationSource.FromVisual(w)!;
             var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
-            var p = w.SideEdge.TranslatePoint(byGrip ? new(7, w.SideEdge.ActualHeight / 2) : new(12, 120), w);
+            var p = w.SideEdge.TranslatePoint(new(4, 120), w);
             mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
             SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
             var widths = by.Select(d => { SendMouse(w, p.X + d, p.Y); Pump(60); w.UpdateLayout(); return w.Side.ActualWidth; }).ToArray();
@@ -671,27 +670,54 @@ static class Program
         Check("離れると隠れる", !w.SideShown && !w.Side.IsVisible);
         w.Sidebar_Click(null, null); Pump(100); w.UpdateLayout();
 
-        // 棒はいつも出す。フォルダが多くてスクロールバーが出ても、重ならない
-        byGrip = true; a = Drag(-20, -10); byGrip = false;
-        Check("右端の棒をつかんでも変えられる", Near(a[0], 290) && Near(a[1], 300), Say(a));
-        Drag(10);
-        FrameworkElement Grip() => (FrameworkElement)w.SideEdge.Template.FindName("b", w.SideEdge);
+        // スクロールバーは上下、その外側の境目は幅。見た目もつかむ場所も分ける
         T? Part<T>(DependencyObject o) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) { var c = VisualTreeHelper.GetChild(o, i); if ((c as T ?? Part<T>(c)) is { } hit) return hit; }
             return null;
         }
         var scroll = Part<ScrollViewer>(w.FolderList)!;
-        bool alone = scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible && Grip().IsVisible;
+        var bar = (System.Windows.Controls.Primitives.ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
+        var track = (System.Windows.Controls.Primitives.Track)bar.Template.FindName("PART_Track", bar);
+        Check("収まっているときは、道だけを出す", bar.IsVisible && !track.Thumb.IsVisible && scroll.ScrollableHeight == 0);
         Shot(w, "104-edge");
         w.SetTheme(ThemeChoice.Light); Shot(w, "105-edge-light"); w.SetTheme(ThemeChoice.Dark);
         w.ToggleTile(); Shot(w, "106-edge-tile"); w.ToggleTile();
+        double before = Row0().ActualWidth;
+        FrameworkElement Row0() => (FrameworkElement)w.FolderList.ItemContainerGenerator.ContainerFromIndex(0);
         while (w.FolderList.Items.Cast<FolderRow>().FirstOrDefault(r => r.Children.Count > 0 && !r.Expanded && r.Path != null) is { } shut) w.Toggle(shut);
         w.Height = 480; Pump(300); w.UpdateLayout();
-        var track = Part<System.Windows.Controls.Primitives.Thumb>(Part<System.Windows.Controls.Primitives.ScrollBar>(scroll)!)!;
-        double end = track.TranslatePoint(new(10, 0), w).X, start = Grip().TranslatePoint(new(0, 0), w).X;
-        Shot(w, "107-edge-scroll");
-        Check("棒はいつも出ていて、スクロールバーと重ならない", alone && scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible && Grip().IsVisible && start - end >= 3, $"{alone} {end:0.0} / {start:0.0}");
+        Check("収まらなくなってもつまみが出るだけで、行の幅は変わらない", track.Thumb.IsVisible && scroll.ScrollableHeight > 50 && Row0().ActualWidth == before, $"{before} {scroll.ScrollableHeight:0}");
+        double barEnd = bar.TranslatePoint(new(bar.ActualWidth, 0), w).X, edgeStart = w.SideEdge.TranslatePoint(new(0, 0), w).X;
+        // つかむ位置から上下左右へ動かす
+        void Pull(FrameworkElement what, Point at, double dx, double dy)
+        {
+            Pump(550); w.UpdateLayout();
+            var source = PresentationSource.FromVisual(w)!;
+            var mouse = source.GetType().GetMethod("GetInputProvider", inner)!.Invoke(source, [typeof(MouseDevice)])!;
+            var p = what.TranslatePoint(at, w);
+            mouse.GetType().GetField("_active", inner)!.SetValue(mouse, true);
+            SendMouse(w, p.X, p.Y); Hold(true); SendMouse(w, p.X, p.Y, 0x40);
+            SendMouse(w, p.X + dx, p.Y + dy); Pump(60); w.UpdateLayout();
+            if (what == w.SideEdge) Shot(w, "108-edge-drag"); else Shot(w, "107-edge-scroll");
+            Hold(false); SendMouse(w, p.X + dx, p.Y + dy, 0x80); Pump(60); w.UpdateLayout();
+        }
+        double wide0 = w.Side.ActualWidth;
+        // マウスは画面の点ごとに動くので、つまみの左右の端まで1点ずつ当たりを見る
+        double dpi = VisualTreeHelper.GetDpi(w).DpiScaleX; var thumbAt = track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight / 2), w);
+        int firstDot = (int)Math.Ceiling(thumbAt.X * dpi - 0.01), lastDot = (int)Math.Floor((thumbAt.X + track.Thumb.ActualWidth) * dpi - 0.01);
+        var missed = Enumerable.Range(firstDot, lastDot - firstDot + 1).Where(d => w.InputHitTest(new(d / dpi, thumbAt.Y)) is not DependencyObject hit || !track.Thumb.IsAncestorOf(hit)).ToArray();
+        Check("つまみは端の1点を除いて、どこでもつかめる", missed.All(d => d == firstDot || d == lastDot) && missed.Length <= 1, $"{firstDot}〜{lastDot} 外れ [{string.Join(' ', missed)}]");
+        foreach (double x in new[] { 2 / dpi, track.Thumb.ActualWidth / 2, track.Thumb.ActualWidth - 1 / dpi })
+        {
+            scroll.ScrollToTop(); Pump(50);
+            Pull(track.Thumb, new(x, track.Thumb.ActualHeight / 2), 4, 40);
+            Check($"つまみの左から{x:0.#}の所をつかむと上下に動き、幅は変わらない", scroll.VerticalOffset > 20 && w.Side.ActualWidth == wide0, $"{scroll.VerticalOffset:0} {w.Side.ActualWidth:0}");
+        }
+        double off = scroll.VerticalOffset;
+        Pull(w.SideEdge, new(0.5, track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight / 2), w.SideEdge).Y), -20, 30);
+        Check("つまみのすぐ外側の境目をつかむと幅が変わり、上下には動かない", barEnd <= edgeStart + 0.01 && Near(w.Side.ActualWidth, wide0 - 20) && scroll.VerticalOffset == off, $"{barEnd:0.0} / {edgeStart:0.0} {w.Side.ActualWidth:0} {scroll.VerticalOffset:0}");
+        Drag(20);
         w.Height = 860; w.Close();
         var saved = Settings.Load().SideWidth;
         w = Open(); w.UpdateLayout();
