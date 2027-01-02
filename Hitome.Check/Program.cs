@@ -696,6 +696,19 @@ static class Program
         scroll.ScrollToBottom(); Pump(80); w.UpdateLayout();
         Check("いちばん下まで送ると、つまみも下の端に着く", Near(track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y, track.ActualHeight), $"{track.Thumb.TranslatePoint(new(0, track.Thumb.ActualHeight), track).Y:0.0} / {track.ActualHeight:0.0}");
         scroll.ScrollToTop(); w.Height = 480; Pump(300); w.UpdateLayout();
+        // 使ったあとは消え、動かしている間と、カーソルを合わせている間は出たまま
+        void Away() { SendMouse(w, w.ActualWidth / 2, w.ActualHeight / 2); Pump(30); }
+        Away(); bool gone = Until(() => bar.Opacity == 0 && w.Bar.Opacity == 0, 4000);
+        double rowBefore = Row0().ActualWidth;
+        scroll.ScrollToVerticalOffset(30); Pump(60); bool shown = bar.Opacity == 1, apart = w.Bar.Opacity == 0;
+        var waited = Stopwatch.StartNew(); bool faded = Until(() => bar.Opacity == 0, 6000);
+        Check("スクロールバーは、動かすと出て、少しすると消える", gone && shown && apart && faded && waited.ElapsedMilliseconds > 700 && Row0().ActualWidth == rowBefore, $"{gone} {shown} {apart} {waited.ElapsedMilliseconds}ms");
+        w.Photos.ScrollTo(200, false); Pump(60); bool photosShown = w.Bar.Opacity == 1;
+        Check("写真のスクロールバーも同じ", photosShown && Until(() => w.Bar.Opacity == 0, 6000)); w.Photos.ScrollTo(0, false);
+        var overBar = bar.TranslatePoint(new(bar.ActualWidth / 2, bar.ActualHeight - 10), w);
+        SendMouse(w, overBar.X, overBar.Y); Pump(1800); bool stays = bar.Opacity == 1;
+        Away(); Check("カーソルを合わせている間は消えず、離れると消える", stays && Until(() => bar.Opacity == 0, 6000), $"{stays}");
+        scroll.ScrollToTop(); Pump(50);
         double barEnd = bar.TranslatePoint(new(bar.ActualWidth, 0), w).X, edgeStart = w.SideEdge.TranslatePoint(new(0, 0), w).X;
         // つかむ位置から上下左右へ動かす
         void Pull(FrameworkElement what, Point at, double dx, double dy)
